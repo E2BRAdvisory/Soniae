@@ -1,0 +1,106 @@
+package engine
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+	"text/template"
+
+	"github.com/efremropelato/soniae/internal/domain"
+)
+
+//go:embed prompts/*.tmpl
+var promptFS embed.FS
+
+var promptTemplates = template.Must(template.ParseFS(promptFS, "prompts/*.tmpl"))
+
+// blankRuns matches three or more consecutive newlines.
+var blankRuns = regexp.MustCompile("\n{3,}")
+
+// systemData feeds writer_system.tmpl.
+type systemData struct {
+	Title      string
+	Genre      string
+	Logline    string
+	Tone       string
+	POV        string
+	Tense      string
+	StyleGuide string
+}
+
+// bibleCard is a Story Bible entry as the user prompt shows it.
+type bibleCard struct {
+	Name     string
+	Category string // Italian label of the category
+	Summary  string
+	Details  string // compact JSON, "" when there are none
+}
+
+// userData feeds writer_user.tmpl. Empty sections are omitted by the
+// template.
+type userData struct {
+	Summaries      []domain.ChapterSummary
+	Bible          []bibleCard
+	PrevTitle      string
+	PrevParagraphs []string
+	Current        string
+	SceneTitle     string
+	Beat           string
+}
+
+// categoryLabel is the Italian label shown to the model.
+func categoryLabel(c domain.BibleCategory) string {
+	switch c {
+	case domain.BibleCharacter:
+		return "personaggio"
+	case domain.BibleLocation:
+		return "luogo"
+	case domain.BibleLore:
+		return "lore"
+	case domain.BibleTimeline:
+		return "cronologia"
+	}
+	return string(c)
+}
+
+// compactDetails returns the entry details as compact JSON, or "" when there
+// is nothing to show ("", null, {} and []).
+func compactDetails(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	switch s {
+	case "", "null", "{}", "[]":
+		return ""
+	}
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, []byte(s)); err != nil {
+		return s
+	}
+	return buf.String()
+}
+
+func render(name string, data any) (string, error) {
+	var buf bytes.Buffer
+	if err := promptTemplates.ExecuteTemplate(&buf, name, data); err != nil {
+		return "", fmt.Errorf("render prompt %s: %w", name, err)
+	}
+	return strings.TrimSpace(blankRuns.ReplaceAllString(buf.String(), "\n\n")), nil
+}
+
+func renderSystem(m domain.ProjectMeta) (string, error) {
+	return render("writer_system.tmpl", systemData{
+		Title:      strings.TrimSpace(m.Title),
+		Genre:      strings.TrimSpace(m.Genre),
+		Logline:    strings.TrimSpace(m.Logline),
+		Tone:       strings.TrimSpace(m.Tone),
+		POV:        strings.TrimSpace(m.POV),
+		Tense:      strings.TrimSpace(m.Tense),
+		StyleGuide: strings.TrimSpace(m.StyleGuide),
+	})
+}
+
+func renderUser(d userData) (string, error) {
+	return render("writer_user.tmpl", d)
+}

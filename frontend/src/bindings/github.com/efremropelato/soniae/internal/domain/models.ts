@@ -124,7 +124,7 @@ export interface Draft {
 }
 
 /**
- * JobInfo describes a running pipeline job.
+ * JobInfo describes a pipeline job, running or recently finished.
  */
 export interface JobInfo {
     "jobId": string;
@@ -135,8 +135,58 @@ export interface JobInfo {
      * Stage is the current pipeline stage (assembling, writing, ...).
      */
     "stage": string;
+    "status": JobStatus;
     "startedAt": string;
+
+    /**
+     * FinishedAt is nil while the job runs.
+     */
+    "finishedAt": string | null;
+
+    /**
+     * SnapshotRevisionID is the human snapshot taken before generation: the
+     * base of the diff (ADR 0007).
+     */
+    "snapshotRevisionId": string;
+
+    /**
+     * RevisionID is the AI revision produced by the job (not active).
+     */
+    "revisionId": string;
+
+    /**
+     * Model is the model that generated the revision.
+     */
+    "model": string;
+
+    /**
+     * Truncated is true when the model stopped for the output-token limit.
+     */
+    "truncated": boolean;
+
+    /**
+     * ErrorCode is the AppError code of a failed job ("" otherwise).
+     */
+    "errorCode": string;
 }
+
+/**
+ * JobStatus is the lifecycle state of a pipeline job.
+ */
+export enum JobStatus {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Job statuses.
+     */
+    JobRunning = "running",
+    JobCompleted = "completed",
+    JobFailed = "failed",
+    JobCanceled = "canceled",
+};
 
 /**
  * ModelInfo describes a model discovered on a provider.

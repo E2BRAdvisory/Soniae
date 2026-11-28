@@ -4,6 +4,7 @@
 export {
     AuthorType,
     BibleCategory,
+    JobStatus,
     NodeType,
     PipelineMode,
     ProviderKind,

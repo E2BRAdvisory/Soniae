@@ -20,4 +20,16 @@ var (
 	ErrNoProjectOpen = errors.New("no project open")
 	// ErrProjectLocked reports a project file already opened by another process.
 	ErrProjectLocked = errors.New("project file is locked by another process")
+	// ErrStaleBase reports an AcceptMerge whose base revision is no longer
+	// the active one of the scene (ADR 0007): the author must review the
+	// diff again.
+	ErrStaleBase = errors.New("base revision is no longer active")
+	// ErrSceneBusy reports a pipeline already running on the scene.
+	ErrSceneBusy = errors.New("a pipeline is already running on this scene")
+	// ErrModeNotAvailable reports a pipeline mode not implemented yet
+	// (writer_review and auto_refine arrive in M5).
+	ErrModeNotAvailable = errors.New("pipeline mode not available yet")
+	// ErrContextOverflow reports a prompt that does not fit the model
+	// context window even after trimming the optional parts.
+	ErrContextOverflow = errors.New("prompt does not fit the model context window")
 )
