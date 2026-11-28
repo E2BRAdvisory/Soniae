@@ -9,7 +9,11 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import { usePipelineStore } from "../../stores/pipelineStore";
 import { useSceneStore } from "../../stores/sceneStore";
+import { GenerateButton } from "../proposal/GenerateButton";
+import { ProposalPane } from "../proposal/ProposalPane";
+import { StartNotice } from "../proposal/StartNotice";
 import { ConflictDialog } from "./ConflictDialog";
 import { EditorErrorBoundary } from "./EditorErrorBoundary";
 import { SaveStatus } from "./SaveStatus";
@@ -27,6 +31,8 @@ export function EditorPane() {
   const loadedContent = useSceneStore((s) => s.loadedContent);
   const editorKey = useSceneStore((s) => s.editorKey);
   const notice = useSceneStore((s) => s.notice);
+  const locked = useSceneStore((s) => s.locked);
+  const hasJob = usePipelineStore((s) => (sceneId ? sceneId in s.byScene : false));
   const saveVersion = useSceneStore((s) => s.saveVersion);
   const dismissNotice = useSceneStore((s) => s.dismissNotice);
 
@@ -67,6 +73,7 @@ export function EditorPane() {
         </Typography>
         <Stack direction="row" spacing={2} sx={{ alignItems: "center", flexShrink: 0 }}>
           <SaveStatus />
+          <GenerateButton />
           <Button
             size="small"
             variant="outlined"
@@ -78,51 +85,98 @@ export function EditorPane() {
         </Stack>
       </Stack>
       <Divider />
+      <StartNotice sx={{ borderRadius: 0 }} />
 
-      <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }} onBlur={onBlur}>
-        {loadStatus === "loading" && (
-          <Stack direction="row" spacing={1} sx={{ p: 3, alignItems: "center" }}>
-            <CircularProgress size={16} />
-            <Typography variant="body2">Caricamento della scena…</Typography>
-          </Stack>
-        )}
-        {loadStatus === "error" && (
-          <Alert
-            severity="error"
-            role="alert"
-            sx={{ m: 2 }}
-            action={
-              <Button
-                color="inherit"
-                size="small"
-                onClick={() => void useSceneStore.getState().openScene(sceneId)}
-              >
-                Riprova
-              </Button>
-            }
-          >
-            {loadError}
-          </Alert>
-        )}
-        {loadStatus === "ready" && (
-          <EditorErrorBoundary>
-            <Suspense
-              fallback={
-                <Stack direction="row" spacing={1} sx={{ p: 3, alignItems: "center" }}>
-                  <CircularProgress size={16} />
-                  <Typography variant="body2">Caricamento dell'editor…</Typography>
-                </Stack>
+      {/* Side by side when there is room, stacked otherwise (container query). */}
+      <Box
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr)",
+          gridTemplateRows: hasJob ? "minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 1fr)",
+          containerType: "inline-size",
+          "@container (min-width: 900px)": hasJob
+            ? {
+                gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
+                gridTemplateRows: "minmax(0, 1fr)",
               }
+            : {},
+        }}
+      >
+        <Box
+          sx={{ minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column" }}
+          onBlur={onBlur}
+        >
+          {hasJob && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              component="p"
+              sx={{ px: 2, pt: 1, m: 0 }}
             >
-              <MilkdownEditor
-                key={editorKey}
-                editorKey={editorKey}
-                initialValue={loadedContent}
-                onChange={onChange}
-                onReady={onReady}
-              />
-            </Suspense>
-          </EditorErrorBoundary>
+              La tua bozza (sola lettura)
+            </Typography>
+          )}
+          <Box sx={{ flex: 1, minHeight: 0 }}>
+            {loadStatus === "loading" && (
+              <Stack direction="row" spacing={1} sx={{ p: 3, alignItems: "center" }}>
+                <CircularProgress size={16} />
+                <Typography variant="body2">Caricamento della scena…</Typography>
+              </Stack>
+            )}
+            {loadStatus === "error" && (
+              <Alert
+                severity="error"
+                role="alert"
+                sx={{ m: 2 }}
+                action={
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={() => void useSceneStore.getState().openScene(sceneId)}
+                  >
+                    Riprova
+                  </Button>
+                }
+              >
+                {loadError}
+              </Alert>
+            )}
+            {loadStatus === "ready" && (
+              <EditorErrorBoundary>
+                <Suspense
+                  fallback={
+                    <Stack direction="row" spacing={1} sx={{ p: 3, alignItems: "center" }}>
+                      <CircularProgress size={16} />
+                      <Typography variant="body2">Caricamento dell'editor…</Typography>
+                    </Stack>
+                  }
+                >
+                  <MilkdownEditor
+                    key={editorKey}
+                    editorKey={editorKey}
+                    initialValue={loadedContent}
+                    onChange={onChange}
+                    onReady={onReady}
+                    readOnly={locked}
+                  />
+                </Suspense>
+              </EditorErrorBoundary>
+            )}
+          </Box>
+        </Box>
+        {hasJob && sceneId && (
+          <Box
+            sx={{
+              minHeight: 0,
+              borderTop: 1,
+              borderColor: "divider",
+              "@container (min-width: 900px)": { borderTop: 0, borderLeft: 1 },
+            }}
+          >
+            <ProposalPane sceneId={sceneId} />
+          </Box>
         )}
       </Box>
 

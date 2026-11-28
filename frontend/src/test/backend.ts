@@ -29,6 +29,7 @@ export const ProjectService = {
   GetScene: vi.fn(),
   SaveDraft: vi.fn(),
   SnapshotScene: vi.fn(),
+  GetRevision: vi.fn(),
   GetProjectSettings: vi.fn(),
   UpdateProjectMeta: vi.fn(),
   UpdateProjectSettings: vi.fn(),
@@ -44,11 +45,19 @@ export const AppService = {
   OpenModelMatrix: vi.fn(),
 };
 
+export const StudioService = {
+  RunScenePipeline: vi.fn(),
+  CancelJob: vi.fn(),
+  GetJob: vi.fn(),
+  ListJobs: vi.fn(),
+  AcceptMerge: vi.fn(),
+};
+
 export const servicesModule = {
   ProjectService,
   AppService,
   ProviderService: {},
-  StudioService: {},
+  StudioService,
 };
 
 /** A rejection shaped like the RuntimeError of the real bindings. */
@@ -81,7 +90,13 @@ export function listenerCount(name: string): number {
 /** Resets every mock to a quiet default: no project open, empty lists. */
 export function resetBackend(): void {
   handlers.clear();
-  for (const fn of [...Object.values(ProjectService), ...Object.values(AppService)]) fn.mockReset();
+  for (const fn of [
+    ...Object.values(ProjectService),
+    ...Object.values(AppService),
+    ...Object.values(StudioService),
+  ]) {
+    fn.mockReset();
+  }
   ProjectService.GetProjectMeta.mockRejectedValue(appError("no_project_open"));
   ProjectService.ListRecentProjects.mockResolvedValue([]);
   ProjectService.RemoveRecentProject.mockResolvedValue(undefined);
@@ -94,6 +109,8 @@ export function resetBackend(): void {
   ProjectService.DeleteBibleEntry.mockResolvedValue(undefined);
   AppService.FlushDone.mockResolvedValue(undefined);
   AppService.OpenModelMatrix.mockResolvedValue(undefined);
+  StudioService.CancelJob.mockResolvedValue(undefined);
+  StudioService.ListJobs.mockResolvedValue([]);
 }
 
 export function settings(over: Partial<ProjectSettings> = {}): ProjectSettings {

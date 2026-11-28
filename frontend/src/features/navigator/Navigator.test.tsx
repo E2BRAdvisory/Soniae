@@ -4,15 +4,25 @@ vi.mock(
   "../../bindings/github.com/efremropelato/soniae/internal/services",
   async () => (await import("../../test/backend")).servicesModule,
 );
-vi.mock("../../lib/events", async (orig) => ({
-  ...(await orig<typeof import("../../lib/events")>()),
+// Not the real module: it pulls in @wailsio/runtime, whose global drag listeners choke on synthetic drag events.
+vi.mock("../../lib/events", async () => ({
+  EVENTS: {},
   onEvent: (await import("../../test/backend")).onEvent,
 }));
 
-import { createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act as rtlAct,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NodeType, SceneStatus, type TreeNode } from "../../lib/backend";
 import { ProjectService, appError, node, resetBackend, scene, treeNode } from "../../test/backend";
+import { usePipelineStore } from "../../stores/pipelineStore";
 import { useSceneStore } from "../../stores/sceneStore";
 import { useTreeStore } from "../../stores/treeStore";
 import { Navigator } from "./Navigator";
@@ -76,6 +86,7 @@ beforeEach(() => {
   resetBackend();
   useTreeStore.getState().reset();
   useSceneStore.getState().reset();
+  usePipelineStore.getState().reset();
 });
 
 describe("rendering", () => {
@@ -495,6 +506,26 @@ describe("selection for the Inspector", () => {
     await userEvent.click(row("atto Atto a1"));
     useTreeStore.getState().reset();
     expect(useTreeStore.getState().selectedId).toBeNull();
+  });
+});
+
+describe("generation badges", () => {
+  const entry = (status: "running" | "completed") =>
+    ({ jobId: "j", status, proposal: "", reasoning: "" }) as never;
+
+  it("shows «In generazione» and «Proposta pronta» on the scenes with a job", async () => {
+    await renderNavigator();
+    expect(screen.queryByText("In generazione")).not.toBeInTheDocument();
+    rtlAct(() => {
+      usePipelineStore.setState({ byScene: { s1: entry("running"), s2: entry("completed") } });
+    });
+    expect(
+      within(row("scena Scena s1, in generazione")).getByText("In generazione"),
+    ).toBeInTheDocument();
+    expect(
+      within(row("scena Scena s2, proposta pronta")).getByText("Proposta pronta"),
+    ).toBeInTheDocument();
+    expect(row("scena Scena s3")).toBeInTheDocument();
   });
 });
 

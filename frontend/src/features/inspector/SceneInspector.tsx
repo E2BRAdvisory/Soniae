@@ -25,6 +25,9 @@ import { useRevisionsStore } from "../../stores/revisionsStore";
 import { useSceneStore, type BeatStatus } from "../../stores/sceneStore";
 import { CATEGORY_LABEL, type EntryCategory } from "../bible/schema";
 import { STATUS_LABEL } from "../navigator/labels";
+import { GenerateButton } from "../proposal/GenerateButton";
+import { useGenerateBlocker } from "../proposal/useGenerateBlocker";
+import { StartNotice } from "../proposal/StartNotice";
 import { RevisionList } from "./RevisionList";
 
 const STATUSES = [
@@ -79,6 +82,7 @@ export function SceneInspector() {
       </Typography>
       <TitleField key={`${node.id}:${node.title}`} />
       <BeatField key={node.id} />
+      <GenerateSection />
       <StatusField />
       <BibleTags />
       <Box component="section" aria-labelledby="inspector-revisions">
@@ -88,6 +92,22 @@ export function SceneInspector() {
         <RevisionList />
       </Box>
       <MetaError />
+    </Stack>
+  );
+}
+
+/** «Genera» next to the beat, with the reason when it cannot start. */
+function GenerateSection() {
+  const blocker = useGenerateBlocker();
+  return (
+    <Stack spacing={1}>
+      <GenerateButton fullWidth />
+      {blocker && (
+        <Typography variant="caption" color="text.secondary">
+          {blocker}
+        </Typography>
+      )}
+      <StartNotice />
     </Stack>
   );
 }

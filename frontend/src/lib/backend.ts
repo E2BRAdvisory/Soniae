@@ -13,18 +13,22 @@ export type { RecentProject } from "../bindings/github.com/efremropelato/soniae/
 export {
   AuthorType,
   BibleCategory,
+  JobStatus,
   NodeType,
+  PipelineMode,
   SceneStatus,
 } from "../bindings/github.com/efremropelato/soniae/internal/domain";
 export type {
   BibleEntry,
   BibleEntryInput,
   Draft,
+  JobInfo,
   Node,
   ProjectMeta,
   ProjectSettings,
   ReviewCriterion,
   RevisionSummary,
+  Revision,
   Scene,
   TreeNode,
 } from "../bindings/github.com/efremropelato/soniae/internal/domain";

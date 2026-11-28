@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { ProjectService, type RecentProject } from "../lib/backend";
 import { errorCode, userMessage } from "../lib/errors";
 import { useBibleStore } from "./bibleStore";
+import { usePipelineStore } from "./pipelineStore";
 import { useProjectMetaStore } from "./projectMetaStore";
 import { useRevisionsStore } from "./revisionsStore";
 import { useSceneStore } from "./sceneStore";
@@ -58,6 +59,8 @@ export function titleFromPath(path: string): string {
 
 /** Drops everything that belongs to the previous project. */
 function resetWorkspace() {
+  // The backend cancels the jobs of the closed project: drop their state first.
+  usePipelineStore.getState().reset();
   useSceneStore.getState().reset();
   useTreeStore.getState().reset();
   useStatsStore.getState().reset();

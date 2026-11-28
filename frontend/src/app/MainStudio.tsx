@@ -13,6 +13,7 @@ import { useUiStore, type StudioView } from "../stores/uiStore";
 import { TopBar } from "./TopBar";
 import { VIEW_TABS } from "./views";
 import { useMainStudioEvents } from "./useMainStudioEvents";
+import { usePipelineEvents } from "./usePipelineEvents";
 
 const NAVIGATOR_WIDTH = 300;
 const INSPECTOR_WIDTH = 320;
@@ -59,6 +60,7 @@ function Workspace() {
   const navigatorOpen = useUiStore((s) => s.navigatorOpen) && !focusMode && manuscript;
   const inspectorOpen = useUiStore((s) => s.inspectorOpen) && !focusMode && manuscript;
   const loadBible = useBibleStore((s) => s.load);
+  usePipelineEvents();
 
   // The workspace is remounted for every project (key=generation): this loads the
   // entries of the new project; the Inspector tags need them in every view.

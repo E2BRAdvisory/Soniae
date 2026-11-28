@@ -69,6 +69,13 @@ interface SceneState {
   metaError: string | null;
   /** Bumped when a revision may have been created: the Inspector reloads its list. */
   revisionsVersion: number;
+  /**
+   * The AI is generating or its proposal awaits a decision (ADR 0003): the
+   * editor is read-only and the autosave is suspended. Driven by pipelineStore.
+   */
+  locked: boolean;
+  /** True when the beat (as typed, saved or not) is empty: «Genera» needs a beat. */
+  beatEmpty: boolean;
 
   /** Opens a scene (saving the current one first). False if it could not switch. */
   openScene: (id: string) => Promise<boolean>;
@@ -95,6 +102,17 @@ interface SceneState {
   resolveConflict: (choice: "local" | "remote") => Promise<void>;
   dismissConflict: () => void;
   dismissNotice: () => void;
+  /** Locks or unlocks the draft for an AI job; unlocking re-arms a pending autosave. */
+  setLocked: (locked: boolean) => void;
+  /**
+   * The author accepted a proposal (AcceptMerge): the editor is rebuilt with the
+   * returned draft and the revision becomes the active one.
+   */
+  applyAcceptedDraft: (draft: Draft, activeRevisionId: string) => void;
+  /** Reloads the open scene from the project (after stale_base). Resolves false on failure. */
+  reloadScene: () => Promise<boolean>;
+  /** Shows a notice in the editor (snackbar). */
+  announce: (kind: VersionNotice["kind"], text: string) => void;
   /** Drops the open scene without saving (project changed or closed). */
   reset: () => void;
 }
@@ -159,6 +177,8 @@ const INITIAL = {
   saveStatus: "saved" as SaveStatus,
   saveError: null,
   conflict: null,
+  locked: false,
+  beatEmpty: true,
 };
 
 export const useSceneStore = create<SceneState>()((set, get) => {
@@ -166,6 +186,8 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     clearTimer();
     timer = setTimeout(() => {
       timer = null;
+      // Autosave is suspended while an AI job holds the draft; unlocking re-arms it.
+      if (get().locked) return;
       void flushDraft();
     }, AUTOSAVE_DELAY_MS);
   }
@@ -383,6 +405,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
         useStatsStore.getState().update(content);
         set({
           node: scene.node,
+          beatEmpty: scene.node.beatPrompt.trim() === "",
           bibleIds: scene.bibleIds ?? [],
           loadStatus: "ready",
           loadedContent: content,
@@ -399,6 +422,8 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     setContent: (md, key) => {
       const s = get();
       if (key !== s.editorKey || !s.sceneId || s.loadStatus !== "ready" || s.conflict) return;
+      // Read-only editor: nothing the author could have typed (flush() reads it right before a lock).
+      if (s.locked) return;
       content = md;
       useStatsStore.getState().schedule(md);
       if (md === savedContent) {
@@ -432,6 +457,8 @@ export const useSceneStore = create<SceneState>()((set, get) => {
       const s = get();
       if (!s.sceneId || s.loadStatus !== "ready") return;
       pendingBeat = { sceneId: s.sceneId, text };
+      const empty = text.trim() === "";
+      if (s.beatEmpty !== empty) set({ beatEmpty: empty });
       if (s.node && text === s.node.beatPrompt && !beatInflight) {
         // Back to the stored beat: nothing to write.
         pendingBeat = null;
@@ -560,6 +587,68 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     },
 
     dismissNotice: () => set({ notice: null }),
+
+    announce: (kind, text) => set({ notice: { id: ++noticeId, kind, text } }),
+
+    setLocked: (locked) => {
+      if (get().locked === locked) return;
+      set({ locked });
+      if (locked) {
+        clearTimer();
+      } else if (get().sceneId && get().loadStatus === "ready" && content !== savedContent) {
+        scheduleSave();
+      }
+    },
+
+    applyAcceptedDraft: (draft, activeRevisionId) => {
+      const s = get();
+      if (s.sceneId !== draft.sceneId) return;
+      clearTimer();
+      content = draft.contentMd;
+      savedContent = content;
+      useStatsStore.getState().update(content);
+      set({
+        node: s.node ? { ...s.node, activeRevisionId } : s.node,
+        draftVersion: draft.draftVersion,
+        loadedContent: content,
+        editorKey: s.editorKey + 1,
+        saveStatus: "saved",
+        saveError: null,
+        revisionsVersion: s.revisionsVersion + 1,
+      });
+      void useTreeStore.getState().refresh();
+    },
+
+    reloadScene: async () => {
+      const id = get().sceneId;
+      if (!id) return false;
+      const e = epoch;
+      try {
+        const scene = await ProjectService.GetScene(id);
+        if (e !== epoch || get().sceneId !== id) return false;
+        clearTimer();
+        content = scene.draft.contentMd;
+        savedContent = content;
+        useStatsStore.getState().update(content);
+        const cur = get().node;
+        set({
+          // The beat is owned by the Inspector (saved with its own timer): keep what it shows.
+          node: cur ? { ...scene.node, beatPrompt: cur.beatPrompt } : scene.node,
+          bibleIds: scene.bibleIds ?? [],
+          draftVersion: scene.draft.draftVersion,
+          loadedContent: content,
+          editorKey: get().editorKey + 1,
+          saveStatus: "saved",
+          saveError: null,
+          revisionsVersion: get().revisionsVersion + 1,
+        });
+        void useTreeStore.getState().refresh();
+        return true;
+      } catch (err) {
+        if (e === epoch) set({ metaError: userMessage(err) });
+        return false;
+      }
+    },
 
     reset: () => {
       epoch++;

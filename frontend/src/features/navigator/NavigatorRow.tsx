@@ -3,6 +3,7 @@ import { Box, Chip, IconButton, TextField, Typography } from "@mui/material";
 import { NodeType, type TreeNode } from "../../lib/backend";
 import { STATUS_COLOR, STATUS_LABEL, TYPE_LABEL } from "./labels";
 import { AddIcon, ChevronRightIcon, ExpandMoreIcon, MoreVertIcon } from "./icons";
+import { usePipelineStore } from "../../stores/pipelineStore";
 import { childTypeOf, displayWordCount, type DropZone } from "./treeOps";
 
 export interface RowDnd {
@@ -96,6 +97,14 @@ function NavigatorRowImpl({
   const isScene = node.type === NodeType.NodeScene;
   const childType = childTypeOf(node.type);
   const words = displayWordCount(node);
+  // Only the status: chunks do not re-render the row.
+  const job = usePipelineStore((s) => (isScene ? s.byScene[node.id]?.status : undefined));
+  const jobBadge =
+    job === "starting" || job === "running"
+      ? "In generazione"
+      : job === "completed"
+        ? "Proposta pronta"
+        : null;
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     // Keys typed inside the rename field or on inner buttons are not row shortcuts.
@@ -114,7 +123,7 @@ function NavigatorRowImpl({
       aria-setsize={setSize}
       aria-expanded={expanded}
       aria-selected={isScene ? selected : undefined}
-      aria-label={`${TYPE_LABEL[node.type]} ${node.title}`}
+      aria-label={`${TYPE_LABEL[node.type]} ${node.title}${jobBadge ? `, ${jobBadge.toLowerCase()}` : ""}`}
       data-node-id={node.id}
       tabIndex={tabbable ? 0 : -1}
       draggable={!renaming}
@@ -196,6 +205,14 @@ function NavigatorRowImpl({
         </Typography>
       )}
 
+      {jobBadge && (
+        <Chip
+          size="small"
+          label={jobBadge}
+          color={job === "completed" ? "success" : "info"}
+          sx={{ height: 20, fontSize: "0.7rem" }}
+        />
+      )}
       {isScene && node.status && (
         <Chip
           size="small"
