@@ -29,3 +29,17 @@ type StyleCritique struct {
 	Message  string `json:"message"`
 	Excerpt  string `json:"excerpt,omitempty"`
 }
+
+// Normalize replaces nil slices with empty ones, so that the report always
+// serializes arrays ([]) and never null, whatever the LLM returned.
+func (r *ReviewReport) Normalize() {
+	if r.ContinuityAlerts == nil {
+		r.ContinuityAlerts = []ContinuityAlert{}
+	}
+	if r.StyleCritiques == nil {
+		r.StyleCritiques = []StyleCritique{}
+	}
+	if r.RewriteInstructions == nil {
+		r.RewriteInstructions = []string{}
+	}
+}

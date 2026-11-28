@@ -24,11 +24,20 @@ const appID = "com.efremropelato.soniae"
 func main() {
 	var mainWindow *application.WebviewWindow
 
+	// The Wails app that emits events exists only after application.New, so
+	// the studio service gets a lazy emitter that is pointed at the app
+	// right after.
+	emitter := services.NewLazyEmitter()
+	studio := services.NewStudioService(emitter)
+
 	app := application.New(application.Options{
 		Name:        "Soniae",
 		Description: "Studio editoriale local-first per opere narrative con LLM",
 		Services: []application.Service{
 			application.NewService(services.NewPingService()),
+			application.NewService(services.NewProjectService()),
+			application.NewService(services.NewProviderService()),
+			application.NewService(studio),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -49,6 +58,8 @@ func main() {
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 	})
+
+	emitter.Set(services.NewWailsEmitter(app))
 
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             "main",
