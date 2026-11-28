@@ -107,6 +107,24 @@ describe("MatrixWindow: providers", () => {
     });
   });
 
+  it("keeps the «Provider salvato.» confirmation after creating (the form is remounted)", async () => {
+    ProviderService.ListProviders.mockResolvedValueOnce([]);
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Nuovo provider" }));
+    await userEvent.click(screen.getByRole("button", { name: "LM Studio" }));
+    ProviderService.ListProviders.mockResolvedValue([
+      providerConfig({ id: "new1", name: "LM Studio", baseUrl: "http://localhost:1234/v1" }),
+    ]);
+    await userEvent.click(screen.getByRole("button", { name: "Crea provider" }));
+    // Now it is the form of the saved provider, and the confirmation is still there.
+    expect(await screen.findByRole("button", { name: "Salva provider" })).toBeInTheDocument();
+    expect(screen.getByText("Provider salvato.")).toBeInTheDocument();
+
+    // Another selection starts clean.
+    await userEvent.click(screen.getByRole("button", { name: "Nuovo provider" }));
+    expect(screen.queryByText("Provider salvato.")).not.toBeInTheDocument();
+  });
+
   it("offers the four presets with their URLs", async () => {
     ProviderService.ListProviders.mockResolvedValue([]);
     await open();

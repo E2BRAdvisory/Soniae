@@ -24,6 +24,7 @@ import { useProjectStore } from "../stores/projectStore";
 import { useSceneStore } from "../stores/sceneStore";
 import { useTreeStore } from "../stores/treeStore";
 import { useUiStore } from "../stores/uiStore";
+import { registerUnsavedForm, resetUnsaved, useUnsavedStore } from "../stores/unsavedStore";
 import { FLUSH_TIMEOUT_MS, handleAppFlush, handleMenuAction } from "./appActions";
 import { useMainStudioEvents } from "./useMainStudioEvents";
 
@@ -37,6 +38,7 @@ async function openSceneWithText(text: string) {
 
 beforeEach(() => {
   resetBackend();
+  resetUnsaved();
   useProjectStore.setState({
     project: { path: "/p/a.soniae", title: "A" },
     recent: [],
@@ -143,20 +145,57 @@ describe("soniae:app:flush", () => {
     expect(ProjectService.SaveDraft).toHaveBeenCalledWith(
       expect.objectContaining({ contentMd: "chiusura" }),
     );
-    expect(AppService.FlushDone).toHaveBeenCalledWith("tok-1");
+    expect(AppService.FlushDone).toHaveBeenCalledWith("tok-1", true);
     expect(ProjectService.SaveDraft.mock.invocationCallOrder[0]).toBeLessThan(
       AppService.FlushDone.mock.invocationCallOrder[0],
     );
   });
 
-  it("confirms even when saving fails", async () => {
+  it("answers saved=false and offers «Esci comunque» when saving fails", async () => {
     await openSceneWithText("x");
     ProjectService.SaveDraft.mockRejectedValue(appError("internal"));
     await handleAppFlush("tok-2");
-    expect(AppService.FlushDone).toHaveBeenCalledWith("tok-2");
+    expect(AppService.FlushDone).toHaveBeenCalledWith("tok-2", false);
+    expect(useUnsavedStore.getState().quit?.reasons).toEqual(["il testo della scena aperta"]);
+    // The local text is still there for the author.
+    expect(useSceneStore.getState().saveStatus).toBe("error");
   });
 
-  it("confirms within the deadline even when saving hangs", async () => {
+  it("answers saved=false when the beat cannot be saved", async () => {
+    await openSceneWithText("base");
+    useSceneStore.getState().setBeat("nuovo beat");
+    ProjectService.UpdateNode.mockRejectedValue(appError("internal"));
+    await handleAppFlush("tok-beat");
+    expect(AppService.FlushDone).toHaveBeenCalledWith("tok-beat", false);
+    expect(useUnsavedStore.getState().quit?.reasons).toEqual(["il beat della scena"]);
+  });
+
+  it("answers saved=false while a draft conflict is unresolved", async () => {
+    await openSceneWithText("locale");
+    ProjectService.SaveDraft.mockRejectedValue(appError("draft_conflict"));
+    ProjectService.GetScene.mockResolvedValueOnce(scene("s1", "altro testo", 5));
+    await handleAppFlush("tok-conf");
+    expect(AppService.FlushDone).toHaveBeenCalledWith("tok-conf", false);
+    // The conflict stays visible and the local text is kept in it.
+    expect(useSceneStore.getState().conflict?.localContent).toBe("locale");
+  });
+
+  it("answers saved=false when a form has unsaved edits, and saves the draft anyway", async () => {
+    await openSceneWithText("bozza");
+    registerUnsavedForm({
+      id: "bible",
+      label: "la scheda della Story Bible",
+      isDirty: () => true,
+      canSave: () => true,
+      save: vi.fn().mockResolvedValue(true),
+    });
+    await handleAppFlush("tok-form");
+    expect(ProjectService.SaveDraft).toHaveBeenCalled();
+    expect(AppService.FlushDone).toHaveBeenCalledWith("tok-form", false);
+    expect(useUnsavedStore.getState().quit?.reasons).toEqual(["la scheda della Story Bible"]);
+  });
+
+  it("answers saved=false within the deadline when saving hangs (safe choice)", async () => {
     await openSceneWithText("x");
     vi.useFakeTimers();
     ProjectService.SaveDraft.mockImplementation(() => new Promise(() => undefined));
@@ -165,13 +204,37 @@ describe("soniae:app:flush", () => {
     expect(AppService.FlushDone).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     await p;
-    expect(AppService.FlushDone).toHaveBeenCalledWith("tok-3");
+    expect(AppService.FlushDone).toHaveBeenCalledWith("tok-3", false);
     expect(FLUSH_TIMEOUT_MS).toBeLessThan(3000);
+    expect(useUnsavedStore.getState().quit).not.toBeNull();
+  });
+
+  it("«Esci comunque» calls QuitWithoutSaving; «Annulla» keeps the window open", async () => {
+    await openSceneWithText("x");
+    ProjectService.SaveDraft.mockRejectedValue(appError("internal"));
+    await handleAppFlush("tok-q");
+    useUnsavedStore.getState().cancelQuit();
+    expect(useUnsavedStore.getState().quit).toBeNull();
+    expect(AppService.QuitWithoutSaving).not.toHaveBeenCalled();
+    expect(useSceneStore.getState().sceneId).toBe("s1");
+
+    await handleAppFlush("tok-q2");
+    await useUnsavedStore.getState().quitAnyway();
+    expect(AppService.QuitWithoutSaving).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the error when QuitWithoutSaving fails and keeps the dialog", async () => {
+    await openSceneWithText("x");
+    ProjectService.SaveDraft.mockRejectedValue(appError("internal"));
+    await handleAppFlush("tok-q3");
+    AppService.QuitWithoutSaving.mockRejectedValue(appError("internal"));
+    await useUnsavedStore.getState().quitAnyway();
+    expect(useUnsavedStore.getState().quit?.error).toBeTruthy();
   });
 
   it("confirms with no project open", async () => {
     await handleAppFlush("tok-4");
-    expect(AppService.FlushDone).toHaveBeenCalledWith("tok-4");
+    expect(AppService.FlushDone).toHaveBeenCalledWith("tok-4", true);
   });
 });
 
@@ -193,7 +256,7 @@ describe("useMainStudioEvents", () => {
     expect(useUiStore.getState().focusMode).toBe(true);
 
     emit(EVENTS.appFlush, { token: "abc" });
-    await vi.waitFor(() => expect(AppService.FlushDone).toHaveBeenCalledWith("abc"));
+    await vi.waitFor(() => expect(AppService.FlushDone).toHaveBeenCalledWith("abc", true));
 
     unmount();
     expect(listenerCount(EVENTS.projectChanged)).toBe(0);
@@ -213,14 +276,17 @@ describe("useMainStudioEvents", () => {
     expect(useProjectStore.getState().generation).toBe(2);
   });
 
-  it("learns the open project at startup and its path from the event", async () => {
+  it("learns the open project and its path at startup, without GetProjectMeta", async () => {
     useProjectStore.setState({ project: null, booted: false });
-    ProjectService.GetProjectMeta.mockResolvedValue({ title: "Già aperto" });
+    ProjectService.GetOpenProject.mockResolvedValue({ path: "/p/g.soniae", title: "Già aperto" });
     renderHook(() => useMainStudioEvents());
     await vi.waitFor(() => expect(useProjectStore.getState().booted).toBe(true));
-    expect(useProjectStore.getState().project).toEqual({ path: "", title: "Già aperto" });
+    expect(useProjectStore.getState().project).toEqual({
+      path: "/p/g.soniae",
+      title: "Già aperto",
+    });
+    expect(ProjectService.GetProjectMeta).not.toHaveBeenCalled();
     emit(EVENTS.projectChanged, { open: true, path: "/p/g.soniae", title: "Già aperto" });
-    expect(useProjectStore.getState().project?.path).toBe("/p/g.soniae");
     expect(useProjectStore.getState().generation).toBe(0);
   });
 });

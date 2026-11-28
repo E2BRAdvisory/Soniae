@@ -20,8 +20,15 @@ export type Block =
   | { t: "ul" | "ol"; items: Inline[][] }
   | { t: "hr" };
 
+/**
+ * One pass, linear on any input. The content of an emphasis never contains its
+ * own delimiter, and a link text and target never contain brackets or
+ * parentheses, so an unclosed opener fails after scanning up to the next
+ * delimiter instead of to the end of the paragraph (a plain `.+?` made 60k
+ * unclosed `*` take over a second).
+ */
 const INLINE_RE =
-  /\\([\\`*_[\]()#+\-.!>])|`([^`]+)`|(\*\*|__)(?=\S)(.+?)(?<=\S)\3|(\*|(?<!\w)_)(?=\S)(.+?)(?<=\S)\5(?!\w)|\[([^\]]+)\]\([^)]*\)/g;
+  /\\([\\`*_[\]()#+\-.!>])|`([^`]+)`|(\*\*|__)(?=\S)((?:(?!\3).)+?)(?<=\S)\3|(\*|(?<!\w)_)(?=\S)((?:(?!\5).)+?)(?<=\S)\5(?!\w)|\[([^[\]]+)\]\([^()]*\)/g;
 
 export function parseInline(src: string): Inline[] {
   const out: Inline[] = [];

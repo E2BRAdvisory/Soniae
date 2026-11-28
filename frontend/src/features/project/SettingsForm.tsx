@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Alert, Box, Button, Stack, TextField, Typography } from "@mui/material";
 import type { ProjectSettings } from "../../lib/backend";
 import { useProjectMetaStore } from "../../stores/projectMetaStore";
+import { UnsavedFormGuard } from "../unsaved/UnsavedFormGuard";
 import {
   MAX_CONTEXT_PARAGRAPHS,
   MAX_LOOPS,
@@ -12,8 +13,17 @@ import {
   type Form,
 } from "./settingsModel";
 
+/** Field by field: the key order of the backend object differs from the form's. */
 function sameSettings(a: ProjectSettings, b: ProjectSettings): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  const ca = a.reviewCriteria ?? [];
+  const cb = b.reviewCriteria ?? [];
+  return (
+    a.contextParagraphs === b.contextParagraphs &&
+    a.refineThreshold === b.refineThreshold &&
+    a.refineMaxLoops === b.refineMaxLoops &&
+    ca.length === cb.length &&
+    ca.every((c, i) => c.name === cb[i].name && c.weight === cb[i].weight)
+  );
 }
 
 /** Pipeline settings of the project: context, Auto-Refine and Reviewer criteria. */
@@ -33,19 +43,26 @@ export function SettingsForm({ settings }: { settings: ProjectSettings }) {
   const setCriterion = (i: number, patch: Partial<CriterionRow>) =>
     set({ criteria: form.criteria.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
 
-  const onSave = async () => {
+  /** Validates and saves; true when the settings are stored (errors stay in the form). */
+  const onSave = async (): Promise<boolean> => {
     const p = parseSettings(form);
     if ("errors" in p) {
       setErrors(p.errors);
-      return;
+      return false;
     }
     setErrors([]);
     setSaving(true);
     const r = await saveSettings(p.settings);
     setSaving(false);
-    if ("error" in r) setErrors([r.error]);
-    else setSaved(true);
+    if ("error" in r) {
+      setErrors([r.error]);
+      return false;
+    }
+    setSaved(true);
+    return true;
   };
+
+  // Opening or closing a project, or quitting, asks before this form is lost.
 
   return (
     <Box
@@ -57,6 +74,13 @@ export function SettingsForm({ settings }: { settings: ProjectSettings }) {
         void onSave();
       }}
     >
+      <UnsavedFormGuard
+        id="project-settings"
+        label="le impostazioni della pipeline"
+        dirty={dirty}
+        isValid={() => "settings" in parsed}
+        save={onSave}
+      />
       <Stack spacing={2}>
         <Typography id="settings-title" variant="h6" component="h2">
           Impostazioni pipeline

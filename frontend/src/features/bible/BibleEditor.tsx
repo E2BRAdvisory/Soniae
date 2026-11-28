@@ -13,6 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import { BibleCategory } from "../../lib/backend";
+import { UnsavedFormGuard } from "../unsaved/UnsavedFormGuard";
 import { useBibleStore, type BibleTarget } from "../../stores/bibleStore";
 import { RelationsEditor } from "./RelationsEditor";
 import {
@@ -103,10 +104,11 @@ export function BibleEditor({ target }: { target: NonNullable<BibleTarget> }) {
   const editDetails = (patch: Partial<DetailsForm>) =>
     edit({ details: { ...form.details, ...patch } });
 
-  const onSave = async () => {
+  /** Validates and saves; true when the entry is stored (errors stay in the form). */
+  const onSave = async (): Promise<boolean> => {
     const problems = validateEntry(form.name, category, form.details, selfId);
     setErrors(problems);
-    if (problems.length > 0) return;
+    if (problems.length > 0) return false;
     setSaving(true);
     const r = await save({
       id: selfId,
@@ -116,8 +118,12 @@ export function BibleEditor({ target }: { target: NonNullable<BibleTarget> }) {
       details: serializeDetails(category, form.details),
     });
     setSaving(false);
-    if ("error" in r) setErrors([r.error]);
-    else setSaved(true);
+    if ("error" in r) {
+      setErrors([r.error]);
+      return false;
+    }
+    setSaved(true);
+    return true;
   };
 
   const onDelete = async () => {
@@ -138,6 +144,13 @@ export function BibleEditor({ target }: { target: NonNullable<BibleTarget> }) {
       sx={{ p: 2, maxWidth: 820 }}
       noValidate
     >
+      <UnsavedFormGuard
+        id="bible-entry"
+        label="la scheda della Story Bible"
+        dirty={dirty}
+        isValid={() => validateEntry(form.name, category, form.details, selfId).length === 0}
+        save={onSave}
+      />
       <Stack spacing={2}>
         <Typography variant="h6" component="h2">
           {existing ? existing.name : `Nuovo ${CATEGORY_SINGULAR[category]}`}

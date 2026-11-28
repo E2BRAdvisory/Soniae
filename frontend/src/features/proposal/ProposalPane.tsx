@@ -171,6 +171,7 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
   const stop = usePipelineStore((s) => s.stop);
   const accept = usePipelineStore((s) => s.accept);
   const discard = usePipelineStore((s) => s.discard);
+  const cancelOverwrite = usePipelineStore((s) => s.cancelOverwrite);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const [copied, setCopied] = useState<"ok" | "error" | null>(null);
@@ -237,7 +238,26 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
           )}
           {job.status === "failed" && job.error && <JobErrorAlert error={job.error} />}
           {job.actionError && (
-            <Alert severity={job.staleBase ? "warning" : "error"} role="alert">
+            <Alert
+              severity={job.staleBase || job.confirmOverwrite ? "warning" : "error"}
+              role="alert"
+              action={
+                job.confirmOverwrite ? (
+                  <>
+                    <Button
+                      color="inherit"
+                      size="small"
+                      onClick={() => void accept(sceneId, { overwriteLocal: true })}
+                    >
+                      Accetta e sostituisci
+                    </Button>
+                    <Button color="inherit" size="small" onClick={() => cancelOverwrite(sceneId)}>
+                      Annulla
+                    </Button>
+                  </>
+                ) : undefined
+              }
+            >
               {job.actionError}
             </Alert>
           )}

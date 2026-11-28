@@ -3,6 +3,7 @@ import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from "@mui
 import type { ProjectMeta } from "../../lib/backend";
 import { useProjectMetaStore } from "../../stores/projectMetaStore";
 import { useProjectStore } from "../../stores/projectStore";
+import { UnsavedFormGuard } from "../unsaved/UnsavedFormGuard";
 import { OTHER, POV_OPTIONS, TENSE_OPTIONS, fromChoice, toChoice, type Choice } from "./options";
 
 interface Form {
@@ -118,23 +119,29 @@ export function MetaForm({ meta }: { meta: ProjectMeta }) {
   const povInvalid = form.pov.choice === OTHER && form.pov.custom.trim() === "";
   const tenseInvalid = form.tense.choice === OTHER && form.tense.custom.trim() === "";
 
-  const onSave = async () => {
+  const valid = next.title !== "" && !povInvalid && !tenseInvalid;
+
+  /** Validates and saves; true when the metadata are stored (errors stay in the form). */
+  const onSave = async (): Promise<boolean> => {
     const problems: string[] = [];
     if (next.title === "") problems.push("Il titolo è obbligatorio.");
     if (povInvalid) problems.push("Indica il punto di vista.");
     if (tenseInvalid) problems.push("Indica il tempo verbale.");
     setErrors(problems);
-    if (problems.length > 0) return;
+    if (problems.length > 0) return false;
     setSaving(true);
     const r = await saveMeta(next);
     setSaving(false);
     if ("error" in r) {
       setErrors([r.error]);
-      return;
+      return false;
     }
     useProjectStore.getState().setTitle(r.meta.title);
     setSaved(true);
+    return true;
   };
+
+  // Opening or closing a project, or quitting, asks before this form is lost.
 
   return (
     <Box
@@ -146,6 +153,13 @@ export function MetaForm({ meta }: { meta: ProjectMeta }) {
         void onSave();
       }}
     >
+      <UnsavedFormGuard
+        id="project-meta"
+        label="il progetto (titolo e metadati)"
+        dirty={dirty}
+        isValid={() => valid}
+        save={onSave}
+      />
       <Stack spacing={2}>
         <Typography id="meta-title" variant="h6" component="h2">
           Progetto

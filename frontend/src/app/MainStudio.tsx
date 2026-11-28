@@ -6,6 +6,7 @@ import { EditorPane } from "../features/editor/EditorPane";
 import { Inspector } from "../features/inspector/Inspector";
 import { Navigator } from "../features/navigator/Navigator";
 import { NewProjectDialog } from "../features/start/NewProjectDialog";
+import { UnsavedDialogs } from "../features/unsaved/UnsavedDialogs";
 import { ProjectErrorAlert, StartScreen } from "../features/start/StartScreen";
 import { useBibleStore } from "../stores/bibleStore";
 import { useProjectStore } from "../stores/projectStore";
@@ -48,6 +49,7 @@ export function MainStudio() {
       )}
       {project ? <Workspace key={generation} /> : <StartScreen />}
       <NewProjectDialog />
+      <UnsavedDialogs />
     </>
   );
 }

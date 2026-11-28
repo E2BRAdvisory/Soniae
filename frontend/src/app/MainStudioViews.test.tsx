@@ -83,6 +83,7 @@ beforeEach(() => {
   resetBackend();
   resetStores();
   window.location.hash = "";
+  ProjectService.GetOpenProject.mockResolvedValue({ path: "/p/aperto.soniae", title: "Aperto" });
   ProjectService.GetProjectMeta.mockResolvedValue({ id: "p", title: "Aperto", pov: "", tense: "" });
   ProjectService.ListBible.mockResolvedValue([ANNA]);
   ProjectService.SaveDraft.mockImplementation(

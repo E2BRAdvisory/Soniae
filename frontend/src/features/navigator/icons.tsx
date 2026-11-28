@@ -14,6 +14,10 @@ export const MoreVertIcon = createSvgIcon(
   <path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2m0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2" />,
   "MoreVert",
 );
+export const CheckCircleIcon = createSvgIcon(
+  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2m-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8z" />,
+  "CheckCircle",
+);
 export const ViewSidebarIcon = createSvgIcon(
   <path d="M3 5v14h18V5zm6 12H5V7h4zm10 0h-8V7h8z" />,
   "ViewSidebar",

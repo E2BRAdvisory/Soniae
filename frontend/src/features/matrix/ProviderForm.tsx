@@ -41,11 +41,14 @@ function rolesUsing(matrix: RoleMatrix | null, providerId: string): string[] {
 /** Create or edit a provider; deletion asks for confirmation. */
 export function ProviderForm({
   provider,
+  initialSaved = false,
   onSaved,
   onDeleted,
 }: {
   /** null: a new provider. */
   provider: ProviderConfig | null;
+  /** Shows «Provider salvato.» from the start (the form of a new provider is remounted after creation). */
+  initialSaved?: boolean;
   onSaved: (p: ProviderConfig) => void;
   onDeleted: () => void;
 }) {
@@ -67,7 +70,7 @@ export function ProviderForm({
   }
   const [errors, setErrors] = useState<ProviderFormErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(initialSaved);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
 

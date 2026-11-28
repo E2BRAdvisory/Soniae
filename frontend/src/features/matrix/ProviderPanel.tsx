@@ -23,7 +23,13 @@ type Selection = { id: string } | "new" | null;
 /** Provider list on the left, details (form, key, discovery, test) on the right. */
 export function ProviderPanel() {
   const providers = useMatrixStore((s) => s.providers);
-  const [selection, setSelection] = useState<Selection>(null);
+  const [selection, setSelectionRaw] = useState<Selection>(null);
+  // The provider just created: its form is remounted (key new -> id) and must keep the confirmation.
+  const [justCreated, setJustCreated] = useState<string | null>(null);
+  const setSelection = (s: Selection) => {
+    setJustCreated(null);
+    setSelectionRaw(s);
+  };
   const selected =
     selection && selection !== "new" ? providers.find((p) => p.id === selection.id) : undefined;
   // A provider deleted from another window disappears from the list: show nothing selected.
@@ -84,7 +90,10 @@ export function ProviderPanel() {
             <ProviderForm
               key="new"
               provider={null}
-              onSaved={(p) => setSelection({ id: p.id })}
+              onSaved={(p) => {
+                setSelectionRaw({ id: p.id });
+                setJustCreated(p.id);
+              }}
               onDeleted={() => setSelection(null)}
             />
           )}
@@ -93,6 +102,7 @@ export function ProviderPanel() {
               <ProviderForm
                 key={selected.id}
                 provider={selected}
+                initialSaved={justCreated === selected.id}
                 onSaved={() => undefined}
                 onDeleted={() => setSelection(null)}
               />

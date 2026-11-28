@@ -24,6 +24,7 @@ import type {
 
 export const ProjectService = {
   GetProjectMeta: vi.fn(),
+  GetOpenProject: vi.fn(),
   ListRecentProjects: vi.fn(),
   RemoveRecentProject: vi.fn(),
   ChooseProjectToOpen: vi.fn(),
@@ -52,6 +53,7 @@ export const ProjectService = {
 
 export const AppService = {
   FlushDone: vi.fn(),
+  QuitWithoutSaving: vi.fn(),
   OpenModelMatrix: vi.fn(),
 };
 
@@ -121,6 +123,7 @@ export function resetBackend(): void {
     fn.mockReset();
   }
   ProjectService.GetProjectMeta.mockRejectedValue(appError("no_project_open"));
+  ProjectService.GetOpenProject.mockResolvedValue(null);
   ProjectService.ListRecentProjects.mockResolvedValue([]);
   ProjectService.RemoveRecentProject.mockResolvedValue(undefined);
   ProjectService.CloseProject.mockResolvedValue(undefined);
@@ -131,6 +134,7 @@ export function resetBackend(): void {
   ProjectService.LinkBible.mockResolvedValue(undefined);
   ProjectService.DeleteBibleEntry.mockResolvedValue(undefined);
   AppService.FlushDone.mockResolvedValue(undefined);
+  AppService.QuitWithoutSaving.mockResolvedValue(undefined);
   AppService.OpenModelMatrix.mockResolvedValue(undefined);
   StudioService.CancelJob.mockResolvedValue(undefined);
   StudioService.ListJobs.mockResolvedValue([]);

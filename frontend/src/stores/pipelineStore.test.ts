@@ -31,7 +31,7 @@ import {
   startPipelineListeners,
   usePipelineStore,
 } from "./pipelineStore";
-import { useSceneStore } from "./sceneStore";
+import { registerEditorSource, useSceneStore } from "./sceneStore";
 import { useStatsStore } from "./statsStore";
 import { useTreeStore } from "./treeStore";
 
@@ -595,5 +595,165 @@ describe("pipelineStore: project change", () => {
     chunk("s1", "j1", "tardivo");
     await frame();
     expect(usePipelineStore.getState().byScene).toEqual({});
+  });
+});
+
+describe("pipelineStore: text typed around «Genera»", () => {
+  it("locks the editor in the click itself and saves what the editor holds (debounce included)", async () => {
+    await open("s1", "bozza");
+    const key = useSceneStore.getState().editorKey;
+    // Milkdown has not reported the last characters yet: only its source knows them.
+    let editorText = "bozza + frase digitata";
+    const unregister = registerEditorSource(key, () => editorText);
+    let release!: () => void;
+    ProjectService.SaveDraft.mockImplementation(
+      (i: { sceneId: string; contentMd: string }) =>
+        new Promise((resolve) => {
+          release = () => resolve(draft(i.sceneId, i.contentMd, 5));
+        }),
+    );
+    StudioService.RunScenePipeline.mockResolvedValueOnce("j1");
+
+    let started!: Promise<boolean>;
+    act(() => {
+      started = usePipelineStore.getState().generate();
+    });
+    // Synchronously after the click, before any await: read-only already.
+    expect(useSceneStore.getState().locked).toBe(true);
+    expect(job().status).toBe("starting");
+
+    // Keys typed while the save is in flight are dropped by the locked editor.
+    editorText = "bozza + frase digitata + troppo tardi";
+    useSceneStore.getState().setContent(editorText, key);
+
+    await settle();
+    await act(async () => {
+      release();
+      await started;
+    });
+    expect(ProjectService.SaveDraft).toHaveBeenCalledTimes(1);
+    expect(ProjectService.SaveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ contentMd: "bozza + frase digitata" }),
+    );
+    expect(StudioService.RunScenePipeline).toHaveBeenCalled();
+    unregister();
+  });
+
+  it("a refused start unlocks the editor and gives back the previous proposal", async () => {
+    await completed("Proposta precedente");
+    // The beat was edited: the flush has something to save and fails.
+    useSceneStore.getState().setBeat("Beat nuovo");
+    ProjectService.UpdateNode.mockRejectedValue(appError("internal"));
+    expect(await start("j2")).toBe(false);
+    expect(StudioService.RunScenePipeline).toHaveBeenCalledTimes(1);
+    expect(job()).toMatchObject({ status: "completed", proposal: "Proposta precedente" });
+  });
+
+  it("does not replace unsaved editor text when accepting, unless the author confirms", async () => {
+    await completed("Proposta AI");
+    const key = useSceneStore.getState().editorKey;
+    const unregister = registerEditorSource(key, () => "bozza con testo non salvato");
+    StudioService.AcceptMerge.mockResolvedValue({
+      revision: { id: "revH" },
+      draft: draft("s1", "CANON:Proposta AI", 9),
+    });
+
+    await act(async () => {
+      await usePipelineStore.getState().accept("s1");
+    });
+    expect(StudioService.AcceptMerge).not.toHaveBeenCalled();
+    expect(job()).toMatchObject({ status: "completed", confirmOverwrite: true });
+    expect(job().actionError).toMatch(/non salvate/);
+
+    act(() => usePipelineStore.getState().cancelOverwrite("s1"));
+    expect(job()).toMatchObject({ confirmOverwrite: false, actionError: null });
+
+    await act(async () => {
+      await usePipelineStore.getState().accept("s1", { overwriteLocal: true });
+    });
+    expect(StudioService.AcceptMerge).toHaveBeenCalledTimes(1);
+    expect(job()).toBeUndefined();
+    unregister();
+  });
+
+  it("accepts without asking when the editor matches the saved text", async () => {
+    await completed("Proposta AI");
+    const unregister = registerEditorSource(useSceneStore.getState().editorKey, () => "bozza");
+    StudioService.AcceptMerge.mockResolvedValue({
+      revision: { id: "revH" },
+      draft: draft("s1", "CANON:Proposta AI", 9),
+    });
+    await act(async () => {
+      await usePipelineStore.getState().accept("s1");
+    });
+    expect(StudioService.AcceptMerge).toHaveBeenCalledTimes(1);
+    unregister();
+  });
+});
+
+describe("pipelineStore: paragraphs of the proposal", () => {
+  it("repairs single newlines between prose lines, in the view and in the accepted text", async () => {
+    await completed("Prima riga.\nSeconda riga.\n- voce\n- altra");
+    expect(job().proposal).toBe("Prima riga.\n\nSeconda riga.\n- voce\n- altra");
+    StudioService.AcceptMerge.mockResolvedValue({
+      revision: { id: "revH" },
+      draft: draft("s1", "x", 9),
+    });
+    await act(async () => {
+      await usePipelineStore.getState().accept("s1");
+    });
+    expect(StudioService.AcceptMerge).toHaveBeenCalledWith(
+      "s1",
+      "snap1",
+      "CANON:Prima riga.\n\nSeconda riga.\n- voce\n- altra",
+    );
+  });
+
+  it("a proposal that already has paragraphs is left alone", async () => {
+    await completed("Uno.\nDue.\n\nTre.");
+    expect(job().proposal).toBe("Uno.\nDue.\n\nTre.");
+  });
+});
+
+describe("pipelineStore: revisions list of the Inspector", () => {
+  const version = () => useSceneStore.getState().revisionsVersion;
+
+  it("reloads when the job reaches writing (snapshot taken) and when it completes", async () => {
+    await open();
+    await start();
+    const v0 = version();
+    stage("s1", "j1", "assembling");
+    expect(version()).toBe(v0);
+    stage("s1", "j1", "writing");
+    expect(version()).toBe(v0 + 1);
+    StudioService.GetJob.mockResolvedValue(jobInfo());
+    ProjectService.GetRevision.mockResolvedValue({ contentMd: "t", modelUsed: "m" });
+    stage("s1", "j1", "completed");
+    await settle();
+    expect(version()).toBe(v0 + 2);
+  });
+
+  it("reloads at the end of a canceled or failed job too", async () => {
+    await open();
+    await start();
+    const v0 = version();
+    errorEvent("s1", "j1", "canceled");
+    expect(job().status).toBe("canceled");
+    expect(version()).toBe(v0 + 1);
+
+    await start("j2");
+    const v1 = version();
+    errorEvent("s1", "j2", "provider_unavailable");
+    expect(job().status).toBe("failed");
+    expect(version()).toBe(v1 + 1);
+  });
+
+  it("does not touch the list of another scene", async () => {
+    await open("s1");
+    await start();
+    await open("s2");
+    const v = version();
+    stage("s1", "j1", "writing");
+    expect(version()).toBe(v);
   });
 });

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { ProjectService, type RecentProject } from "../lib/backend";
-import { errorCode, userMessage } from "../lib/errors";
+import { userMessage } from "../lib/errors";
 import { useBibleStore } from "./bibleStore";
 import { usePipelineStore } from "./pipelineStore";
 import { useProjectMetaStore } from "./projectMetaStore";
@@ -8,10 +8,10 @@ import { useRevisionsStore } from "./revisionsStore";
 import { useSceneStore } from "./sceneStore";
 import { useStatsStore } from "./statsStore";
 import { useTreeStore } from "./treeStore";
+import { confirmUnsavedForms } from "./unsavedStore";
 import { useUiStore } from "./uiStore";
 
 export interface OpenProjectInfo {
-  /** Empty when only the title is known (project already open at startup). */
   path: string;
   title: string;
 }
@@ -71,7 +71,12 @@ function resetWorkspace() {
 }
 
 export const useProjectStore = create<ProjectState>()((set, get) => {
-  /** Saves the open scene before the backend closes or replaces the project. */
+  /**
+   * Saves the open scene before the backend closes or replaces the project, then
+   * asks what to do with the forms (Story Bible, Project, settings) that hold
+   * unsaved edits. False: the operation must not go on (an error is shown when
+   * the text could not be saved; a canceled dialog is silent).
+   */
   async function saveBeforeLeaving(): Promise<boolean> {
     if (!get().project) return true;
     const ok = await useSceneStore.getState().flush();
@@ -80,8 +85,9 @@ export const useProjectStore = create<ProjectState>()((set, get) => {
         error:
           "Il testo della scena aperta non è stato salvato: operazione annullata per non perdere modifiche.",
       });
+      return false;
     }
-    return ok;
+    return confirmUnsavedForms();
   }
 
   async function run(op: () => Promise<{ path: string; title: string }>): Promise<boolean> {
@@ -111,14 +117,16 @@ export const useProjectStore = create<ProjectState>()((set, get) => {
 
     boot: async () => {
       try {
-        const meta = await ProjectService.GetProjectMeta();
-        // Already open (webview reloaded): the path is not exposed, the event brings it.
-        if (!get().project) set({ project: { path: "", title: meta.title } });
+        // null: no project open (not an error, unlike GetProjectMeta). Already open
+        // means the WebView was reloaded: path and title are known.
+        const info = await ProjectService.GetOpenProject();
+        if (info && !get().project) set({ project: { path: info.path, title: info.title } });
       } catch (err) {
-        if (errorCode(err) !== "no_project_open") set({ error: userMessage(err) });
+        set({ error: userMessage(err) });
       }
       set({ booted: true });
-      if (!get().project) await get().loadRecent();
+      if (get().project) await usePipelineStore.getState().restore();
+      else await get().loadRecent();
     },
 
     loadRecent: async () => {
@@ -215,14 +223,14 @@ export const useProjectStore = create<ProjectState>()((set, get) => {
         void get().loadRecent();
         return;
       }
-      // A different path means a different project: drop the old workspace.
-      // An empty previous path (unknown) is the same project; only the title may change.
-      const changed = !prev || (prev.path !== "" && prev.path !== path);
+      // A different path means a different project: drop the old workspace. The same
+      // path with another title is the same project (rename).
+      const changed = !prev || prev.path !== path;
       if (changed) {
         resetWorkspace();
         set({ generation: get().generation + 1 });
       }
-      set({ project: { path: path || prev?.path || "", title }, error: null });
+      set({ project: { path, title }, error: null });
     },
 
     clearError: () => set({ error: null }),

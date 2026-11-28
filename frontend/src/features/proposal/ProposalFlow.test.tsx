@@ -282,6 +282,57 @@ describe("proposal view", () => {
     expect(screen.getByText(/Proposta accettata/)).toBeInTheDocument();
   });
 
+  it("saves what the editor holds at the click (debounce) and shows paragraphs the model glued together", async () => {
+    render(<Harness />);
+    await openScene();
+    // Typed, but Milkdown has not reported it yet: no change event reaches the store.
+    (editor() as HTMLTextAreaElement).value = "La bozza dell'autore, con una frase appena digitata";
+    await clickGenera();
+    expect(ProjectService.SaveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ contentMd: "La bozza dell'autore, con una frase appena digitata" }),
+    );
+    expect(editor()).toHaveAttribute("readonly");
+
+    await finishWith("Primo paragrafo.\nSecondo paragrafo.");
+    expect(proposal().querySelectorAll("article p")).toHaveLength(2);
+  });
+
+  it("asks before replacing text the editor holds and the author has not saved", async () => {
+    render(<Harness />);
+    await openScene();
+    await clickGenera();
+    await finishWith("Proposta AI");
+    (editor() as HTMLTextAreaElement).value = "testo non salvato";
+    StudioService.AcceptMerge.mockResolvedValue({
+      revision: { id: "revH" },
+      draft: draft("s1", "CANON:Proposta AI", 8),
+    });
+
+    await act(async () => {
+      within(proposal()).getByRole("button", { name: "Accetta proposta" }).click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(StudioService.AcceptMerge).not.toHaveBeenCalled();
+    expect(within(proposal()).getByRole("alert")).toHaveTextContent(/modifiche non salvate/);
+
+    await act(async () => {
+      within(proposal()).getByRole("button", { name: "Annulla" }).click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(within(proposal()).queryByRole("alert")).not.toBeInTheDocument();
+
+    await act(async () => {
+      within(proposal()).getByRole("button", { name: "Accetta proposta" }).click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      within(proposal()).getByRole("button", { name: "Accetta e sostituisci" }).click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await settle();
+    expect(StudioService.AcceptMerge).toHaveBeenCalledTimes(1);
+  });
+
   it("warns when the output was truncated", async () => {
     render(<Harness />);
     await openScene();

@@ -515,17 +515,30 @@ describe("generation badges", () => {
 
   it("shows «In generazione» and «Proposta pronta» on the scenes with a job", async () => {
     await renderNavigator();
-    expect(screen.queryByText("In generazione")).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "In generazione" })).not.toBeInTheDocument();
     rtlAct(() => {
       usePipelineStore.setState({ byScene: { s1: entry("running"), s2: entry("completed") } });
     });
+    // Icon-only badges (accessible name and tooltip): they never squeeze the title.
     expect(
-      within(row("scena Scena s1, in generazione")).getByText("In generazione"),
+      within(row("scena Scena s1, in generazione")).getByRole("img", { name: "In generazione" }),
     ).toBeInTheDocument();
     expect(
-      within(row("scena Scena s2, proposta pronta")).getByText("Proposta pronta"),
+      within(row("scena Scena s2, proposta pronta")).getByRole("img", { name: "Proposta pronta" }),
     ).toBeInTheDocument();
     expect(row("scena Scena s3")).toBeInTheDocument();
+  });
+
+  it("keeps the whole title readable next to the badges", async () => {
+    await renderNavigator();
+    rtlAct(() => {
+      usePipelineStore.setState({ byScene: { s1: entry("running") } });
+    });
+    const r = row("scena Scena s1, in generazione");
+    const title = within(r).getByText("Scena s1");
+    expect(title).toHaveAttribute("title", "Scena s1");
+    // No text badge competes with the title for the width.
+    expect(within(r).queryByText("In generazione")).not.toBeInTheDocument();
   });
 });
 

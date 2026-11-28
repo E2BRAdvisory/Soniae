@@ -1,8 +1,16 @@
 import { memo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { Box, Chip, IconButton, TextField, Typography } from "@mui/material";
+import {
+  Box,
+  Chip,
+  CircularProgress,
+  IconButton,
+  TextField,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { NodeType, type TreeNode } from "../../lib/backend";
 import { STATUS_COLOR, STATUS_LABEL, TYPE_LABEL } from "./labels";
-import { AddIcon, ChevronRightIcon, ExpandMoreIcon, MoreVertIcon } from "./icons";
+import { AddIcon, CheckCircleIcon, ChevronRightIcon, ExpandMoreIcon, MoreVertIcon } from "./icons";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { childTypeOf, displayWordCount, type DropZone } from "./treeOps";
 
@@ -199,19 +207,32 @@ function NavigatorRowImpl({
           variant="body2"
           noWrap
           title={node.title}
-          sx={{ flex: 1, minWidth: 0, fontWeight: isScene ? 400 : 600 }}
+          // The title has priority: the badges give way (they never squeeze it to «I.»).
+          sx={{ flex: "1 1 0", minWidth: "7ch", fontWeight: isScene ? 400 : 600 }}
         >
           {node.title}
         </Typography>
       )}
 
       {jobBadge && (
-        <Chip
-          size="small"
-          label={jobBadge}
-          color={job === "completed" ? "success" : "info"}
-          sx={{ height: 20, fontSize: "0.7rem" }}
-        />
+        // Icon only: the text is the tooltip and the accessible name (also in the row label).
+        <Tooltip title={jobBadge}>
+          <Box
+            role="img"
+            aria-label={jobBadge}
+            sx={{
+              display: "inline-flex",
+              flexShrink: 0,
+              color: job === "completed" ? "success.main" : "info.main",
+            }}
+          >
+            {job === "completed" ? (
+              <CheckCircleIcon fontSize="small" />
+            ) : (
+              <CircularProgress size={14} color="inherit" aria-hidden />
+            )}
+          </Box>
+        </Tooltip>
       )}
       {isScene && node.status && (
         <Chip
@@ -219,7 +240,7 @@ function NavigatorRowImpl({
           label={STATUS_LABEL[node.status]}
           color={STATUS_COLOR[node.status]}
           variant="outlined"
-          sx={{ height: 20, fontSize: "0.7rem" }}
+          sx={{ height: 20, fontSize: "0.7rem", flexShrink: 1, minWidth: 0, maxWidth: 84 }}
         />
       )}
       <Typography

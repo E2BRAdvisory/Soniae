@@ -359,3 +359,31 @@ describe("reset", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("reset", () => {
+  it("a save of the old project that never answers does not block the next flush", async () => {
+    const key = await openReady("uno");
+    store().setContent("uno due", key);
+    ProjectService.SaveDraft.mockImplementationOnce(() => new Promise(() => undefined));
+    void store().flush(); // hangs: the backend never answers
+
+    store().reset();
+    const key2 = await openReady("altro");
+    store().setContent("altro testo", key2);
+    expect(await store().flush()).toBe(true);
+    expect(ProjectService.SaveDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({ contentMd: "altro testo" }),
+    );
+  });
+});
+
+describe("bumpRevisions", () => {
+  it("only reloads the list of the open scene", async () => {
+    await openReady("uno");
+    const v = store().revisionsVersion;
+    store().bumpRevisions("s9");
+    expect(store().revisionsVersion).toBe(v);
+    store().bumpRevisions("s1");
+    expect(store().revisionsVersion).toBe(v + 1);
+  });
+});

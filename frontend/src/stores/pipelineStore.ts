@@ -17,11 +17,25 @@
  *  - the partial text of a failed or canceled job is discarded by the backend,
  *    so it is not shown either; at completion the text of the saved revision
  *    (GetRevision) replaces the accumulated one;
+ *  - «Genera» locks the editor in the very click (before the flush), after reading
+ *    what the editor holds (Milkdown reports with a debounce): characters typed
+ *    right after the click can neither be lost nor erased by the accepted text;
+ *  - the proposal is shown and accepted with paragraph breaks repaired
+ *    (lib/paragraphs): models that separate paragraphs with a single newline would
+ *    otherwise lose them;
+ *  - after a WebView reload restore() rebuilds the entries from ListJobs (see there);
  *  - everything is dropped when the project changes (reset), and late answers of
  *    the previous project are ignored through `epoch`.
  */
 import { create } from "zustand";
-import { JobStatus, PipelineMode, ProjectService, StudioService } from "../lib/backend";
+import {
+  JobStatus,
+  PipelineMode,
+  ProjectService,
+  StudioService,
+  type JobInfo,
+  type TreeNode,
+} from "../lib/backend";
 import { ERROR_CODES, errorCode, messageForCode, toAppError, type ErrorCode } from "../lib/errors";
 import {
   EVENTS,
@@ -30,6 +44,7 @@ import {
   type PipelineStageEvent,
   type WriterChunkEvent,
 } from "../lib/events";
+import { splitSingleNewlines } from "../lib/paragraphs";
 import { useSceneStore } from "./sceneStore";
 
 /** UI state of a job (`idle` is the absence of an entry). */
@@ -72,6 +87,33 @@ export interface SceneJob {
   staleBase: boolean;
   /** Last failure of an action (accept, stop): Italian message. */
   actionError: string | null;
+  /** The editor holds text that is not saved: accepting needs the author's confirmation. */
+  confirmOverwrite: boolean;
+}
+
+function makeJob(over: Partial<SceneJob> = {}): SceneJob {
+  return {
+    jobId: null,
+    status: "starting",
+    stage: "",
+    proposal: "",
+    reasoning: "",
+    startedAt: Date.now(),
+    firstChunkAt: null,
+    finishedAt: null,
+    error: null,
+    snapshotRevisionId: "",
+    revisionId: "",
+    model: "",
+    truncated: false,
+    stopping: false,
+    cancelRequested: false,
+    accepting: false,
+    staleBase: false,
+    actionError: null,
+    confirmOverwrite: false,
+    ...over,
+  };
 }
 
 export type PipelineStateSnapshot = PipelineState;
@@ -85,8 +127,27 @@ interface PipelineState {
   generate: () => Promise<boolean>;
   /** Stop Generation: CancelJob; the UI follows the real state of the job. */
   stop: (sceneId: string) => Promise<void>;
-  /** Accepts the whole proposal (AcceptMerge on the snapshot taken at the start). */
-  accept: (sceneId: string) => Promise<void>;
+  /**
+   * Accepts the whole proposal (AcceptMerge on the snapshot taken at the start).
+   * When the editor holds unsaved text it asks first (confirmOverwrite); call again
+   * with overwriteLocal to go on.
+   */
+  accept: (sceneId: string, opts?: { overwriteLocal?: boolean }) => Promise<void>;
+  /** The author declined to replace the unsaved editor text. */
+  cancelOverwrite: (sceneId: string) => void;
+  /**
+   * Rebuilds the entries after a WebView reload (the backend keeps the jobs):
+   *  - a running job comes back as running (the chunks already streamed are not
+   *    replayed: the text shown is what arrives from now on, replaced by the saved
+   *    revision at completion), and its scene is locked when opened;
+   *  - a completed job comes back as a proposal only while its snapshot is still the
+   *    active revision of the scene (not yet accepted); a proposal the author had
+   *    discarded cannot be told apart, so it comes back too (the revision stays in
+   *    the history; «Scarta» removes it again);
+   *  - failed and canceled jobs are not restored: nothing is left to decide.
+   * Never throws.
+   */
+  restore: () => Promise<void>;
   /** Back to the draft: the AI revision stays in the history. */
   discard: (sceneId: string) => void;
   clearStartNotice: () => void;
@@ -192,6 +253,7 @@ function forget(sceneId: string) {
 function fail(sceneId: string, code: ErrorCode, message: string) {
   flushNow();
   forget(sceneId);
+  useSceneStore.getState().bumpRevisions(sceneId);
   patch(sceneId, {
     status: "failed",
     error: { code, message },
@@ -205,6 +267,7 @@ function fail(sceneId: string, code: ErrorCode, message: string) {
 function markCanceled(sceneId: string) {
   flushNow();
   forget(sceneId);
+  useSceneStore.getState().bumpRevisions(sceneId);
   patch(sceneId, {
     status: "canceled",
     proposal: "",
@@ -244,10 +307,11 @@ async function syncJob(sceneId: string, jobId: string): Promise<void> {
       if (!live(sceneId, jobId, e)) return;
       flushNow();
       forget(sceneId);
+      useSceneStore.getState().bumpRevisions(sceneId);
       patch(sceneId, {
         status: "completed",
         stage: STAGES.completed,
-        proposal: rev.contentMd,
+        proposal: splitSingleNewlines(rev.contentMd),
         revisionId: job.revisionId,
         snapshotRevisionId: job.snapshotRevisionId,
         truncated: job.truncated,
@@ -282,6 +346,8 @@ function dispatch(b: Buffered) {
     scheduleFrame();
   } else if (b.kind === "stage") {
     patch(sceneId, { stage: b.ev.stage });
+    // The snapshot of the human text is taken before writing: the Inspector list gains it.
+    if (b.ev.stage === STAGES.writing) useSceneStore.getState().bumpRevisions(sceneId);
     if (b.ev.stage === STAGES.completed) void syncJob(sceneId, jobId);
   } else if (b.ev.code === "canceled") {
     markCanceled(sceneId);
@@ -340,6 +406,19 @@ export function startPipelineListeners(): () => void {
   return () => offs.forEach((off) => off());
 }
 
+/** sceneId -> activeRevisionId of every node of the tree. */
+function activeRevisions(tree: TreeNode[] | null): Map<string, string | null> {
+  const out = new Map<string, string | null>();
+  const walk = (nodes: TreeNode[] | null) => {
+    for (const n of nodes ?? []) {
+      out.set(n.id, n.activeRevisionId);
+      walk(n.children);
+    }
+  };
+  walk(tree);
+  return out;
+}
+
 function toUserText(err: unknown): string {
   const a = toAppError(err);
   return messageForCode(a.code, a.retryAfterSeconds);
@@ -364,45 +443,38 @@ export const usePipelineStore = create<PipelineState>()(() => ({
     }
     const e = epoch;
     launching.add(sceneId);
+    const previous = get().byScene[sceneId];
     try {
       set({ startNotice: null });
+      // In the click, synchronously: take what the editor holds right now (Milkdown
+      // reports changes with a 200 ms debounce), then lock the editor by putting the
+      // job in place. Nothing typed from here on can be lost or erased by the result.
+      scene.captureEditor();
+      forget(sceneId);
+      set((s) => ({ byScene: { ...s.byScene, [sceneId]: makeJob() } }));
+      /** The start was refused: back to what the scene showed before (unlocks the editor). */
+      const back = () => {
+        if (e !== epoch) return;
+        if (previous) set((s) => ({ byScene: { ...s.byScene, [sceneId]: previous } }));
+        else removeEntry(sceneId);
+      };
       // Draft and beat must be in the project before the backend snapshots them.
       const saved = await useSceneStore.getState().flush();
-      if (e !== epoch || useSceneStore.getState().sceneId !== sceneId) return false;
+      if (e !== epoch) return false;
+      if (useSceneStore.getState().sceneId !== sceneId) {
+        back();
+        return false;
+      }
       if (!saved) {
+        back();
         return refuse(
           "Salvataggio della bozza non riuscito: la generazione non è partita per non perdere testo.",
         );
       }
       if ((useSceneStore.getState().node?.beatPrompt ?? "").trim() === "") {
+        back();
         return refuse(BEAT_MISSING_TEXT);
       }
-      forget(sceneId);
-      set((s) => ({
-        byScene: {
-          ...s.byScene,
-          [sceneId]: {
-            jobId: null,
-            status: "starting",
-            stage: "",
-            proposal: "",
-            reasoning: "",
-            startedAt: Date.now(),
-            firstChunkAt: null,
-            finishedAt: null,
-            error: null,
-            snapshotRevisionId: "",
-            revisionId: "",
-            model: "",
-            truncated: false,
-            stopping: false,
-            cancelRequested: false,
-            accepting: false,
-            staleBase: false,
-            actionError: null,
-          },
-        },
-      }));
       let jobId: string;
       try {
         jobId = await StudioService.RunScenePipeline(sceneId, PipelineMode.ModeWriter);
@@ -450,16 +522,26 @@ export const usePipelineStore = create<PipelineState>()(() => ({
     await syncJob(sceneId, jobId);
   },
 
-  accept: async (sceneId) => {
+  accept: async (sceneId, opts) => {
     const j = get().byScene[sceneId];
     if (!j || j.status !== "completed" || j.accepting || j.staleBase) return;
     if (!j.snapshotRevisionId || !j.proposal) return;
     const e = epoch;
-    patch(sceneId, { accepting: true, actionError: null });
+    // The accepted text replaces the editor: never over text the author has not saved.
+    const scene = useSceneStore.getState();
+    if (!opts?.overwriteLocal && scene.sceneId === sceneId && scene.hasUnsavedLocalText()) {
+      patch(sceneId, {
+        confirmOverwrite: true,
+        actionError:
+          "Nell'editor ci sono modifiche non salvate: accettando la proposta andrebbero perse.",
+      });
+      return;
+    }
+    patch(sceneId, { accepting: true, actionError: null, confirmOverwrite: false });
     try {
       // Lazy: canonicalize pulls Milkdown in.
       const { canonicalize } = await import("../lib/canonicalize");
-      const md = await canonicalize(j.proposal);
+      const md = await canonicalize(splitSingleNewlines(j.proposal));
       const res = await StudioService.AcceptMerge(sceneId, j.snapshotRevisionId, md);
       if (e !== epoch) return;
       removeEntry(sceneId);
@@ -480,6 +562,78 @@ export const usePipelineStore = create<PipelineState>()(() => ({
         patch(sceneId, { accepting: false, actionError: toUserText(err) });
       }
     }
+  },
+
+  cancelOverwrite: (sceneId) => patch(sceneId, { confirmOverwrite: false, actionError: null }),
+
+  restore: async () => {
+    const e = epoch;
+    let jobs: JobInfo[];
+    try {
+      jobs = (await StudioService.ListJobs()) ?? [];
+    } catch {
+      return; // Nothing to restore; «Genera» still works.
+    }
+    if (e !== epoch) return;
+    // Newest job of each scene (the list is newest first).
+    const newest = new Map<string, JobInfo>();
+    for (const j of jobs) if (!newest.has(j.sceneId)) newest.set(j.sceneId, j);
+    const running = [...newest.values()].filter((j) => j.status === JobStatus.JobRunning);
+    const done = [...newest.values()].filter(
+      (j) => j.status === JobStatus.JobCompleted && j.revisionId !== "",
+    );
+
+    const entries: Record<string, SceneJob> = {};
+    for (const j of running) {
+      entries[j.sceneId] = makeJob({
+        jobId: j.jobId,
+        status: "running",
+        stage: j.stage,
+        startedAt: Date.parse(j.startedAt) || Date.now(),
+        snapshotRevisionId: j.snapshotRevisionId,
+        model: j.model,
+      });
+    }
+    if (done.length > 0) {
+      let active: Map<string, string | null>;
+      try {
+        active = activeRevisions(await ProjectService.GetTree());
+      } catch {
+        active = new Map();
+      }
+      await Promise.all(
+        done.map(async (j) => {
+          // Accepted proposals moved the active revision on from the snapshot.
+          if (!j.snapshotRevisionId || active.get(j.sceneId) !== j.snapshotRevisionId) return;
+          try {
+            const rev = await ProjectService.GetRevision(j.revisionId);
+            entries[j.sceneId] = makeJob({
+              jobId: j.jobId,
+              status: "completed",
+              stage: STAGES.completed,
+              proposal: splitSingleNewlines(rev.contentMd),
+              startedAt: Date.parse(j.startedAt) || Date.now(),
+              finishedAt: Date.parse(j.finishedAt ?? "") || Date.now(),
+              snapshotRevisionId: j.snapshotRevisionId,
+              revisionId: j.revisionId,
+              model: j.model || rev.modelUsed,
+              truncated: j.truncated,
+            });
+          } catch {
+            // The revision cannot be read: no proposal for this scene.
+          }
+        }),
+      );
+    }
+    if (e !== epoch) return;
+    set((s) => {
+      const merged = { ...s.byScene };
+      // Entries created meanwhile (a click on «Genera», events) win.
+      for (const [id, entry] of Object.entries(entries)) merged[id] ??= entry;
+      return { byScene: merged };
+    });
+    // A job that ended before the listeners were up never sends its last event.
+    for (const j of running) void syncJob(j.sceneId, j.jobId);
   },
 
   discard: (sceneId) => {

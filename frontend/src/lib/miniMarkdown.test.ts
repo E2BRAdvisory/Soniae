@@ -57,3 +57,48 @@ describe("parseBlocks", () => {
     expect(parseBlocks("a\r\n\r\nb")).toHaveLength(2);
   });
 });
+
+describe("performance on pathological text", () => {
+  const N = 60_000;
+  const cases: Record<string, string> = {
+    "unclosed stars": "*".repeat(N),
+    "unclosed star openers": "*a ".repeat(N / 3),
+    "unclosed double stars": "**a ".repeat(N / 4),
+    "unclosed underscores": "_a ".repeat(N / 3),
+    "unclosed double underscores": "__a ".repeat(N / 4),
+    "unclosed backticks": "`a ".repeat(N / 3),
+    "unclosed brackets": "[".repeat(N) + "]",
+    "empty link targets": "](".repeat(N / 2),
+    "link starts": "[a](".repeat(N / 4),
+    "stars with long prose": "*" + "parola ".repeat(N / 7),
+  };
+  for (const [name, text] of Object.entries(cases)) {
+    it(`parses ${name} (60k characters) in under 50 ms`, () => {
+      const t0 = performance.now();
+      const blocks = parseBlocks(text);
+      const ms = performance.now() - t0;
+      expect(blocks.length).toBeGreaterThan(0);
+      expect(ms).toBeLessThan(50);
+    });
+  }
+
+  it("still reads nested emphasis inside strong", () => {
+    expect(parseInline("**a *b* c**")).toEqual([
+      {
+        t: "strong",
+        c: [
+          { t: "text", v: "a " },
+          { t: "em", c: [{ t: "text", v: "b" }] },
+          { t: "text", v: " c" },
+        ],
+      },
+    ]);
+  });
+
+  it("reads a long paragraph with emphasis at both ends", () => {
+    const body = "parola ".repeat(5000);
+    const out = parseInline(`*inizio* ${body}**fine**`);
+    expect(out[0]).toEqual({ t: "em", c: [{ t: "text", v: "inizio" }] });
+    expect(out.at(-1)).toEqual({ t: "strong", c: [{ t: "text", v: "fine" }] });
+  });
+});

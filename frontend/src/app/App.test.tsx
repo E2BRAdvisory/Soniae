@@ -168,7 +168,7 @@ describe("start screen", () => {
 
 describe("studio", () => {
   async function openStudio() {
-    ProjectService.GetProjectMeta.mockResolvedValue({ title: "Aperto" });
+    ProjectService.GetOpenProject.mockResolvedValue({ path: "/p/aperto.soniae", title: "Aperto" });
     render(<App />);
     await screen.findByRole("heading", { name: "Aperto", level: 1 });
   }

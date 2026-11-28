@@ -81,6 +81,15 @@ interface SceneState {
   openScene: (id: string) => Promise<boolean>;
   /** Called by the editor on every change. key = the editorKey it was mounted with. */
   setContent: (md: string, key: number) => void;
+  /**
+   * Reads the text the editor holds right now into the autosave machine (Milkdown
+   * reports with a 200 ms debounce). «Genera» calls it before locking the editor.
+   */
+  captureEditor: () => void;
+  /** The editor (or the autosave machine) holds text that is not saved. */
+  hasUnsavedLocalText: () => boolean;
+  /** A revision of this scene may have been created: the Inspector reloads its list. */
+  bumpRevisions: (sceneId: string) => void;
   /** Called by the editor once created, with the canonical form of the loaded text. */
   setBaseline: (canonical: string, key: number) => void;
   /** Saves pending text and beat now. Resolves true when nothing is left unsaved. */
@@ -453,6 +462,22 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     flush,
     flushBeat,
 
+    captureEditor: () => {
+      if (editorSource) get().setContent(editorSource.read(), editorSource.key);
+    },
+
+    hasUnsavedLocalText: () => {
+      const s = get();
+      if (!s.sceneId || s.loadStatus !== "ready") return false;
+      const norm = (t: string) => t.replace(/\s+$/, "");
+      const live = editorSource && editorSource.key === s.editorKey ? editorSource.read() : content;
+      return norm(live) !== norm(savedContent) || norm(content) !== norm(savedContent);
+    },
+
+    bumpRevisions: (sceneId) => {
+      if (get().sceneId === sceneId) set({ revisionsVersion: get().revisionsVersion + 1 });
+    },
+
     setBeat: (text) => {
       const s = get();
       if (!s.sceneId || s.loadStatus !== "ready") return;
@@ -656,6 +681,9 @@ export const useSceneStore = create<SceneState>()((set, get) => {
       clearTimer();
       clearBeatTimer();
       pendingBeat = null;
+      // A save of the old project that never answers must not block the next one.
+      inflight = null;
+      beatInflight = null;
       content = "";
       savedContent = "";
       useStatsStore.getState().reset();
