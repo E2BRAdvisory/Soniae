@@ -39,6 +39,7 @@ type ProjectService struct {
 
 	recents *appconfig.Recents
 	dialogs dialogs
+	events  Emitter
 
 	// obs is told about the project lifecycle (set once by StudioService).
 	// Its hooks run under mu, so they must never call back into the service.
@@ -81,6 +82,26 @@ func WithConfigDir(dir string) ProjectOption {
 // WithDialogs sets the native dialogs implementation.
 func WithDialogs(d dialogs) ProjectOption {
 	return func(s *ProjectService) { s.dialogs = d }
+}
+
+// WithEmitter sets the emitter of soniae:project:changed. It is called
+// outside the service lock; a nil emitter drops the events.
+func WithEmitter(e Emitter) ProjectOption {
+	return func(s *ProjectService) { s.events = e }
+}
+
+// projectChanged tells the windows that the open project changed.
+func (s *ProjectService) projectChanged(ev ProjectChangedEvent) {
+	if s.events != nil {
+		s.events.Emit(EventProjectChanged, ev)
+	}
+}
+
+// isOpen reports whether a project is open (unexported: not a binding).
+func (s *ProjectService) isOpen() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.st != nil
 }
 
 // NewProjectService returns a ProjectService with no project open.
@@ -175,19 +196,35 @@ func (s *ProjectService) CreateProject(ctx context.Context, path, title string) 
 	if same {
 		return domain.ProjectMeta{}, toAppError(fmt.Errorf("%w: %q is the open project", domain.ErrInvalidInput, filepath.Base(path)))
 	}
-	return s.swap(ctx, func() (*store.Store, error) { return store.Create(ctx, path, title) }, path)
+	return s.swapAndNotify(ctx, func() (*store.Store, error) { return store.Create(ctx, path, title) }, path)
 }
 
 // OpenProject opens an existing .soniae file, closing the previous project.
 func (s *ProjectService) OpenProject(ctx context.Context, path string) (domain.ProjectMeta, error) {
-	return s.swap(ctx, func() (*store.Store, error) { return store.Open(ctx, path) }, path)
+	return s.swapAndNotify(ctx, func() (*store.Store, error) { return store.Open(ctx, path) }, path)
+}
+
+// swapAndNotify is swap followed by soniae:project:changed, emitted after
+// the lock is released.
+func (s *ProjectService) swapAndNotify(ctx context.Context, open func() (*store.Store, error), path string) (domain.ProjectMeta, error) {
+	wasOpen := s.isOpen()
+	meta, openedPath, err := s.swap(ctx, open, path)
+	switch {
+	case err == nil:
+		s.projectChanged(ProjectChangedEvent{Open: true, Path: openedPath, Title: meta.Title})
+	case wasOpen && !s.isOpen():
+		// Reopening the open file closes it first; if that open then
+		// fails, the project is gone and the UI must know.
+		s.projectChanged(ProjectChangedEvent{})
+	}
+	return meta, err
 }
 
 // swap replaces the open project with the one produced by open. The new
 // file is opened first, so a failure leaves the current project untouched;
 // only when it is the same file (which the exclusive lock would refuse) is
 // the current project closed beforehand.
-func (s *ProjectService) swap(ctx context.Context, open func() (*store.Store, error), path string) (domain.ProjectMeta, error) {
+func (s *ProjectService) swap(ctx context.Context, open func() (*store.Store, error), path string) (domain.ProjectMeta, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -198,12 +235,12 @@ func (s *ProjectService) swap(ctx context.Context, open func() (*store.Store, er
 	}
 	st, err := open()
 	if err != nil {
-		return domain.ProjectMeta{}, toAppError(err)
+		return domain.ProjectMeta{}, "", toAppError(err)
 	}
 	meta, err := st.GetMeta(ctx)
 	if err != nil {
 		_ = st.Close()
-		return domain.ProjectMeta{}, toAppError(err)
+		return domain.ProjectMeta{}, "", toAppError(err)
 	}
 	if err := s.closeLocked(); err != nil {
 		slog.Warn("closing previous project", "err", err)
@@ -215,7 +252,7 @@ func (s *ProjectService) swap(ctx context.Context, open func() (*store.Store, er
 	if err := s.recents.Add(st.Path(), meta.Title, time.Now()); err != nil {
 		slog.Warn("recording recent project", "err", err)
 	}
-	return meta, nil
+	return meta, st.Path(), nil
 }
 
 func sameFile(a, b string) bool {
@@ -226,7 +263,15 @@ func sameFile(a, b string) bool {
 
 // CloseProject checkpoints and closes the open project. It is idempotent.
 func (s *ProjectService) CloseProject(_ context.Context) error {
-	return toAppError(s.closeProject())
+	s.mu.Lock()
+	wasOpen := s.st != nil
+	err := s.closeLocked()
+	s.mu.Unlock()
+	if wasOpen {
+		// The project is gone even when the final checkpoint failed.
+		s.projectChanged(ProjectChangedEvent{})
+	}
+	return toAppError(err)
 }
 
 // SaveProjectCopy writes a consistent copy of the open project to path.
@@ -288,15 +333,21 @@ func (s *ProjectService) GetProjectMeta(ctx context.Context) (domain.ProjectMeta
 
 // UpdateProjectMeta replaces the editable project metadata.
 func (s *ProjectService) UpdateProjectMeta(ctx context.Context, in domain.ProjectMeta) (domain.ProjectMeta, error) {
-	return withStore(s, func(st *store.Store) (domain.ProjectMeta, error) {
+	var path string
+	meta, err := withStore(s, func(st *store.Store) (domain.ProjectMeta, error) {
 		meta, err := st.UpdateMeta(ctx, in)
 		if err == nil {
-			if rerr := s.recents.UpdateTitle(st.Path(), meta.Title); rerr != nil {
+			path = st.Path()
+			if rerr := s.recents.UpdateTitle(path, meta.Title); rerr != nil {
 				slog.Warn("updating recent project title", "err", rerr)
 			}
 		}
 		return meta, err
 	})
+	if err == nil {
+		s.projectChanged(ProjectChangedEvent{Open: true, Path: path, Title: meta.Title})
+	}
+	return meta, err
 }
 
 // GetProjectSettings returns the per-project pipeline settings.

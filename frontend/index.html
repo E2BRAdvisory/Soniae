@@ -4,6 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Soniae</title>
+    <style>
+      /* Avoid a flash of the wrong theme before the app mounts. Keep in sync
+         with src/app/theme.ts (light #faf8f4, MUI dark #121212). */
+      html {
+        background-color: #faf8f4;
+      }
+      @media (prefers-color-scheme: dark) {
+        html {
+          background-color: #121212;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

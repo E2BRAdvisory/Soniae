@@ -7,8 +7,10 @@ import (
 	"embed"
 	"errors"
 	"log"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/efremropelato/soniae/internal/appconfig"
 	"github.com/efremropelato/soniae/internal/keyring"
@@ -25,7 +27,9 @@ var assets embed.FS
 const appID = "com.efremropelato.soniae"
 
 func main() {
-	var mainWindow *application.WebviewWindow
+	// Created once the app runs (see ApplicationStarted below); read by the
+	// second-instance callback from another goroutine.
+	var mainWindow atomic.Pointer[application.WebviewWindow]
 
 	// Shared, created once: the config store (config.json), the OS keyring
 	// and the LLM registry that resolves roles into drivers, which
@@ -47,8 +51,10 @@ func main() {
 	emitter := services.NewLazyEmitter()
 	// Same cycle for the native file dialogs of the project service.
 	dialogs := services.NewLazyDialogs()
-	project := services.NewProjectService(services.WithDialogs(dialogs))
+	project := services.NewProjectService(services.WithDialogs(dialogs), services.WithEmitter(emitter))
 	studio := services.NewStudioService(project, registry, emitter)
+	// Window-level behavior: quit handshake, native menu, Model Matrix window.
+	shell := services.NewShell(project, emitter)
 
 	app := application.New(application.Options{
 		Name:        "Soniae",
@@ -56,8 +62,10 @@ func main() {
 		Services: []application.Service{
 			application.NewService(services.NewPingService()),
 			application.NewService(project),
-			application.NewService(services.NewProviderService(cfgStore, secrets, registry, services.WithConfigError(cfgErr))),
+			application.NewService(services.NewProviderService(cfgStore, secrets, registry,
+				services.WithConfigError(cfgErr), services.WithProviderEmitter(emitter))),
 			application.NewService(studio),
+			application.NewService(services.NewAppService(shell)),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -68,12 +76,15 @@ func main() {
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: appID,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-				if mainWindow != nil {
-					mainWindow.Restore()
-					mainWindow.Focus()
+				if w := mainWindow.Load(); w != nil {
+					w.Restore()
+					w.Focus()
 				}
 			},
 		},
+		// Cmd+Q, the Quit item and app.Quit: vetoed until the frontend has
+		// flushed and the project is closed (see services.Shell).
+		ShouldQuit: shell.ShouldQuit,
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
@@ -82,18 +93,30 @@ func main() {
 	emitter.Set(services.NewWailsEmitter(app))
 	dialogs.Set(app)
 
-	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:             "main",
+	// Env.IsDarkMode needs the platform app, which exists only once Run has
+	// started, so before it the colour is the light one. ApplicationStarted
+	// then corrects it for a dark system, and the inline style of
+	// frontend/index.html covers the page itself.
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             services.MainWindowName,
 		Title:            "Soniae",
 		Width:            1280,
 		Height:           800,
 		MinWidth:         960,
 		MinHeight:        600,
-		BackgroundColour: application.NewRGB(250, 248, 244),
+		BackgroundColour: services.WindowBackground(app.Env.IsDarkMode()),
 		URL:              "/",
 	})
+	mainWindow.Store(win)
+	shell.Attach(app)
+	shell.HookMainWindow(win)
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		if app.Env.IsDarkMode() {
+			win.SetBackgroundColour(services.WindowBackground(true))
+		}
+	})
 
-	installStartupProbe(app, mainWindow)
+	installStartupProbe(app, win)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

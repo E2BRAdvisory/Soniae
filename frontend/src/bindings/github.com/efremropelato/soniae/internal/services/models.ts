@@ -16,6 +16,29 @@ export interface AcceptMergeResult {
 }
 
 /**
+ * AppFlushEvent is the payload of soniae:app:flush. The frontend must save
+ * whatever is pending (editor draft) and answer with AppService.FlushDone
+ * carrying the same token, within 3 seconds.
+ */
+export interface AppFlushEvent {
+    "token": string;
+}
+
+/**
+ * ConfigChangedEvent is the payload of soniae:config:changed (empty): the
+ * providers, an API key or the role matrix changed. Windows reload them.
+ */
+export interface ConfigChangedEvent {
+}
+
+/**
+ * MenuEvent is the payload of soniae:menu: one of the Menu* actions.
+ */
+export interface MenuEvent {
+    "action": string;
+}
+
+/**
  * PingResult is the answer of PingService.Ping.
  */
 export interface PingResult {
@@ -64,6 +87,17 @@ export interface PipelineStageEvent {
     "sceneId": string;
     "stage": PipelineStage;
     "iteration": number;
+}
+
+/**
+ * ProjectChangedEvent is the payload of soniae:project:changed, emitted
+ * after a project is created, opened or closed and when its title changes.
+ * Path and Title are empty when Open is false.
+ */
+export interface ProjectChangedEvent {
+    "open": boolean;
+    "path": string;
+    "title": string;
 }
 
 /**

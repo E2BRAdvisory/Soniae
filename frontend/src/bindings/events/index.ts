@@ -9,6 +9,21 @@ import type {} from "../github.com/wailsapp/wails/v3/internal/eventdata.js";
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "soniae:app:flush".
+ */
+export const SoniaeAppFlush = "soniae:app:flush";
+
+/**
+ * Name of the custom event "soniae:config:changed".
+ */
+export const SoniaeConfigChanged = "soniae:config:changed";
+
+/**
+ * Name of the custom event "soniae:menu".
+ */
+export const SoniaeMenu = "soniae:menu";
+
+/**
  * Name of the custom event "soniae:pipeline:error".
  */
 export const SoniaePipelineError = "soniae:pipeline:error";
@@ -17,6 +32,11 @@ export const SoniaePipelineError = "soniae:pipeline:error";
  * Name of the custom event "soniae:pipeline:stage".
  */
 export const SoniaePipelineStage = "soniae:pipeline:stage";
+
+/**
+ * Name of the custom event "soniae:project:changed".
+ */
+export const SoniaeProjectChanged = "soniae:project:changed";
 
 /**
  * Name of the custom event "soniae:reviewer:report".

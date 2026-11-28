@@ -13,7 +13,49 @@ const (
 	EventWriterChunk    = "soniae:writer:chunk"
 	EventReviewerReport = "soniae:reviewer:report"
 	EventPipelineError  = "soniae:pipeline:error"
+
+	// App-level events (M4): window lifecycle, native menu and state shared
+	// by the Main Studio and Model Matrix windows.
+	EventAppFlush       = "soniae:app:flush"
+	EventMenu           = "soniae:menu"
+	EventConfigChanged  = "soniae:config:changed"
+	EventProjectChanged = "soniae:project:changed"
 )
+
+// Menu actions carried by soniae:menu. The "Model Matrix" entry is handled
+// by Go (AppService.OpenModelMatrix) and never reaches the frontend.
+const (
+	MenuNewProject   = "new_project"
+	MenuOpenProject  = "open_project"
+	MenuCloseProject = "close_project"
+	MenuSaveVersion  = "save_version"
+	MenuToggleFocus  = "toggle_focus"
+)
+
+// AppFlushEvent is the payload of soniae:app:flush. The frontend must save
+// whatever is pending (editor draft) and answer with AppService.FlushDone
+// carrying the same token, within 3 seconds.
+type AppFlushEvent struct {
+	Token string `json:"token"`
+}
+
+// MenuEvent is the payload of soniae:menu: one of the Menu* actions.
+type MenuEvent struct {
+	Action string `json:"action"`
+}
+
+// ConfigChangedEvent is the payload of soniae:config:changed (empty): the
+// providers, an API key or the role matrix changed. Windows reload them.
+type ConfigChangedEvent struct{}
+
+// ProjectChangedEvent is the payload of soniae:project:changed, emitted
+// after a project is created, opened or closed and when its title changes.
+// Path and Title are empty when Open is false.
+type ProjectChangedEvent struct {
+	Open  bool   `json:"open"`
+	Path  string `json:"path"`
+	Title string `json:"title"`
+}
 
 // PipelineStage is a state of the scene pipeline state machine.
 type PipelineStage string
@@ -68,4 +110,8 @@ func init() {
 	application.RegisterEvent[WriterChunkEvent](EventWriterChunk)
 	application.RegisterEvent[ReviewerReportEvent](EventReviewerReport)
 	application.RegisterEvent[PipelineErrorEvent](EventPipelineError)
+	application.RegisterEvent[AppFlushEvent](EventAppFlush)
+	application.RegisterEvent[MenuEvent](EventMenu)
+	application.RegisterEvent[ConfigChangedEvent](EventConfigChanged)
+	application.RegisterEvent[ProjectChangedEvent](EventProjectChanged)
 }

@@ -1,0 +1,110 @@
+package services
+
+import (
+	"errors"
+	"sync"
+)
+
+// windowHost is the native side the app shell drives. The Wails
+// implementation lives in app_wails.go; tests use a fake.
+type windowHost interface {
+	// ShowModelMatrix creates the Model Matrix window or raises it.
+	ShowModelMatrix() error
+	// FocusMain raises the main window.
+	FocusMain()
+	// Quit terminates the application.
+	Quit()
+}
+
+// Shell holds the app-level behavior around the windows: the close
+// handshake, the native menu and the Model Matrix window. It is not a Wails
+// service (its exported methods are not bindings): the frontend reaches it
+// through AppService.
+type Shell struct {
+	em   Emitter
+	gate *closeGate
+
+	mu   sync.RWMutex
+	host windowHost
+}
+
+// NewShell returns a Shell. project is closed by the quit handshake; em
+// receives soniae:app:flush and soniae:menu. The native host is attached
+// later (see Attach in app_wails.go), because the Wails app needs the
+// services first.
+func NewShell(project *ProjectService, em Emitter) *Shell {
+	s := &Shell{em: em}
+	s.gate = newCloseGate(em, project, func() {
+		if h := s.target(); h != nil {
+			h.Quit()
+		}
+	})
+	return s
+}
+
+func (s *Shell) setHost(h windowHost) {
+	s.mu.Lock()
+	s.host = h
+	s.mu.Unlock()
+}
+
+func (s *Shell) target() windowHost {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.host
+}
+
+// ShouldQuit is the application option of the same name: it runs on Cmd+Q,
+// the Quit menu item and app.Quit. It vetoes the first attempt and quits for
+// real when the handshake is done.
+func (s *Shell) ShouldQuit() bool { return s.gate.Request() }
+
+// AllowClose is the main window WindowClosing hook: it reports whether the
+// window may close now (false means: cancel the event).
+func (s *Shell) AllowClose() bool { return s.gate.Request() }
+
+// OpenModelMatrix opens the Model Matrix window or brings it to the front.
+func (s *Shell) OpenModelMatrix() error {
+	h := s.target()
+	if h == nil {
+		return errors.New("window host not attached")
+	}
+	return h.ShowModelMatrix()
+}
+
+// MenuAction runs a menu action: open_model_matrix is handled here, the
+// others are forwarded to the main window as soniae:menu.
+func (s *Shell) MenuAction(action string) {
+	if action == menuOpenMatrix {
+		if err := s.OpenModelMatrix(); err != nil {
+			logMenuError(action, err)
+		}
+		return
+	}
+	if h := s.target(); h != nil {
+		h.FocusMain()
+	}
+	s.em.Emit(EventMenu, MenuEvent{Action: action})
+}
+
+// AppService exposes the window-level operations to the frontend.
+type AppService struct {
+	shell *Shell
+}
+
+// NewAppService returns the service bound to shell.
+func NewAppService(shell *Shell) *AppService { return &AppService{shell: shell} }
+
+// OpenModelMatrix opens the Model Matrix window (a second native window at
+// /#/matrix) or brings it to the front when it already exists. Closing it
+// destroys it; the next call creates it again.
+func (a *AppService) OpenModelMatrix() error {
+	return toAppError(a.shell.OpenModelMatrix())
+}
+
+// FlushDone confirms a soniae:app:flush: the frontend saved its pending
+// state. token is the one carried by the event; unknown or late tokens are
+// ignored.
+func (a *AppService) FlushDone(token string) {
+	a.shell.gate.Confirm(token)
+}

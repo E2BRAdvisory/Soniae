@@ -12,8 +12,12 @@ import type * as services$0 from "../../../../efremropelato/soniae/internal/serv
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "soniae:app:flush": services$0.AppFlushEvent;
+            "soniae:config:changed": services$0.ConfigChangedEvent;
+            "soniae:menu": services$0.MenuEvent;
             "soniae:pipeline:error": services$0.PipelineErrorEvent;
             "soniae:pipeline:stage": services$0.PipelineStageEvent;
+            "soniae:project:changed": services$0.ProjectChangedEvent;
             "soniae:reviewer:report": services$0.ReviewerReportEvent;
             "soniae:writer:chunk": services$0.WriterChunkEvent;
         }

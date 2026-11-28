@@ -30,6 +30,20 @@ type ProviderService struct {
 	registry *llm.Registry
 	// configErr is the error Load reported at startup (ErrConfigReset).
 	configErr error
+	events    Emitter
+}
+
+// WithProviderEmitter sets the emitter of soniae:config:changed, sent after
+// every successful change of providers, API keys or role matrix.
+func WithProviderEmitter(e Emitter) ProviderOption {
+	return func(s *ProviderService) { s.events = e }
+}
+
+// configChanged tells every window that the configuration changed.
+func (s *ProviderService) configChanged() {
+	if s.events != nil {
+		s.events.Emit(EventConfigChanged, ConfigChangedEvent{})
+	}
 }
 
 // ProviderOption customizes a ProviderService at construction. Dependencies
@@ -179,6 +193,7 @@ func (s *ProviderService) SaveProvider(_ context.Context, in domain.ProviderConf
 	if err != nil {
 		return domain.ProviderConfig{}, toAppError(err)
 	}
+	s.configChanged()
 	return s.toConfig(entry), nil
 }
 
@@ -212,6 +227,7 @@ func (s *ProviderService) DeleteProvider(_ context.Context, id string) error {
 	if err := s.secrets.Delete(id); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		slog.Warn("could not remove the API key of a deleted provider", "provider", id, "err", err)
 	}
+	s.configChanged()
 	return nil
 }
 
@@ -232,6 +248,9 @@ func (s *ProviderService) SetAPIKey(_ context.Context, providerID, key string) e
 	}
 	// Drop the cached driver even when the keyring failed: it may hold the old key.
 	s.registry.Evict(providerID)
+	if err == nil {
+		s.configChanged()
+	}
 	return toAppError(err)
 }
 
@@ -322,6 +341,7 @@ func (s *ProviderService) SetRoleMatrix(_ context.Context, m domain.RoleMatrix) 
 	}); err != nil {
 		return domain.RoleMatrix{}, toAppError(err)
 	}
+	s.configChanged()
 	return s.cfg.RoleMatrix(), nil
 }
 
