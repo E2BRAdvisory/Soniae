@@ -6,15 +6,16 @@ Studio editoriale desktop **local-first** per scrivere opere narrative lunghe or
 
 ## Requisiti
 
-- Go ≥ 1.26 (sviluppato con Go 1.27.4)
-- [Wails v3](https://v3.wails.io) CLI 3.1.0: `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`, poi `wails3 doctor`
+- Go ≥ 1.24 con `GOTOOLCHAIN=auto` (il default): il progetto richiede Go 1.26 e il comando `go` scarica da solo la toolchain giusta
 - Node 24 e Yarn 4
 - [Task](https://taskfile.dev) 3
-- golangci-lint 2
 
 ## Avvio rapido
 
+`wails3` (v3.1.0) e `golangci-lint` (v2.15.0) non vanno installati a mano: `task` li installa alla prima esecuzione in `.tools/bin`, a versione fissa, e li usa al posto di quelli eventualmente presenti nel `PATH`.
+
 ```sh
+task tools     # facoltativo: installa subito i tool fissati
 task dev       # sviluppo con hot reload
 task ci        # tutti i controlli: binding aggiornati, vet, lint, typecheck, test, build
 task package   # pacchetto distribuibile (su macOS: bin/soniae.app)

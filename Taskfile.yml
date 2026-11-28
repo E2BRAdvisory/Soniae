@@ -9,6 +9,11 @@ vars:
   # by `wails3 build GOOS=...` (or the GOOS env var) for cross-compilation.
   GOOS: '{{.GOOS | default OS}}'
   BINDINGS_DIR: frontend/src/bindings
+  # Pinned CLI tools, installed by the tools:* tasks into TOOLS_BIN so that no
+  # task depends on what the user's shell (gvm pkgset, GOBIN) has on PATH.
+  WAILS_VERSION: v3.1.0
+  GOLANGCI_LINT_VERSION: v2.15.0
+  TOOLS_BIN: '{{.ROOT_DIR}}/.tools/bin'
   # Never "./...": frontend/node_modules can contain Go packages (e.g. flatted).
   GO_PKGS: . ./internal/...
 
@@ -19,6 +24,9 @@ includes:
   linux: ./build/linux/Taskfile.yml
 
 env:
+  # TOOLS_BIN first: wails3 dev re-invokes "wails3 build" and "wails3 task"
+  # from its own shell, which inherits this PATH.
+  PATH: '{{.ROOT_DIR}}/.tools/bin:{{env "PATH"}}'
   # With -race the darwin linker warns about objects built for a newer macOS
   # than the deployment target: harmless, silenced to keep the output readable.
   CGO_LDFLAGS: '{{if eq OS "darwin"}}-Wl,-w{{end}}'
@@ -28,25 +36,52 @@ tasks:
     cmds:
       - task --list
 
+  # --- Tools -----------------------------------------------------------------
+
+  tools:
+    desc: Installs the pinned CLI tools (wails3, golangci-lint) into .tools/bin
+    deps: ["tools:wails3", "tools:golangci-lint"]
+
+  tools:wails3:
+    internal: true
+    run: once
+    status:
+      - # wails3 prints its version on stderr
+      - '{{.TOOLS_BIN}}/wails3 version 2>&1 | grep -qx "{{.WAILS_VERSION}}"'
+    cmds:
+      - GOBIN="{{.TOOLS_BIN}}" go install github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}}
+
+  tools:golangci-lint:
+    internal: true
+    run: once
+    status:
+      - '{{.TOOLS_BIN}}/golangci-lint version 2>/dev/null | grep -q "version {{trimPrefix "v" .GOLANGCI_LINT_VERSION}}"'
+    cmds:
+      - GOBIN="{{.TOOLS_BIN}}" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_LINT_VERSION}}
+
   # --- Application -----------------------------------------------------------
 
   dev:
     desc: Runs the application in development mode (hot reload)
+    deps: ["tools:wails3"]
     cmds:
       - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
 
   build:
     desc: Builds the application for the host OS (bin/)
+    deps: ["tools:wails3"]
     cmds:
       - task: "{{.GOOS}}:build"
 
   package:
     desc: Packages a production build (.app on macOS, installer on Windows, AppImage/deb on Linux)
+    deps: ["tools:wails3"]
     cmds:
       - task: "{{.GOOS}}:package"
 
   run:
     desc: Runs the built application
+    deps: ["tools:wails3"]
     cmds:
       - task: "{{.GOOS}}:run"
 
@@ -54,6 +89,7 @@ tasks:
 
   gen:
     desc: Regenerates the TypeScript bindings in frontend/src/bindings (never edit them by hand)
+    deps: ["tools:wails3"]
     cmds:
       - wails3 generate bindings -clean=true -ts -i -silent -d {{.BINDINGS_DIR}}
 
@@ -114,7 +150,7 @@ tasks:
 
   lint:
     desc: golangci-lint, eslint and prettier --check
-    deps: [ensure-dist, deps:fe]
+    deps: [ensure-dist, deps:fe, "tools:golangci-lint"]
     cmds:
       - golangci-lint run {{.GO_PKGS}}
       - yarn --cwd frontend lint
@@ -122,6 +158,7 @@ tasks:
 
   fmt:
     desc: Formats Go and frontend sources
+    deps: ["tools:golangci-lint"]
     cmds:
       - golangci-lint fmt {{.GO_PKGS}}
       - yarn --cwd frontend format

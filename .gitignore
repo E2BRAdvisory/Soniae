@@ -23,7 +23,8 @@ frontend/coverage/
 *.soniae-shm
 *.soniae-journal
 
-# Wails / Task caches
+# Wails / Task caches, pinned tools
+.tools/
 .task/
 .wails/
 

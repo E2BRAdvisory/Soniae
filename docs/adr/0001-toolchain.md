@@ -15,6 +15,7 @@ TR-01 indica Wails v3 su Go 1.26 e TypeScript 5. In M0 servono versioni esatte e
 
 - `go.mod` dichiara `go 1.26.0`. Si compila con Go 1.26 o successivo: in M0 è stato usato Go 1.27.4 (gvm, pkgset `go1.27.4/global`).
 - Wails v3.1.0 è fissato e installato con `go install`. `wails3 doctor` non segnala problemi.
+- `wails3` (v3.1.0) e `golangci-lint` (v2.15.0) sono fissati nel `Taskfile.yml` (`WAILS_VERSION`, `GOLANGCI_LINT_VERSION`). Il task `tools`, dipendenza dei task che li usano, li installa con `go install` in `.tools/bin` (ignorata da git), e il Taskfile mette quella cartella in testa al `PATH`. `.taskrc.yml` attiva l'esperimento `ENV_PRECEDENCE` di Task: senza, il `PATH` del sistema vince su quello del Taskfile.
 - Template: il template TypeScript di `wails3 init` si chiama `react` (non `react-ts`). Il modulo è `github.com/efremropelato/soniae`, il product id `com.efremropelato.soniae`. Sono state rimosse le parti android, ios e docker: l'app è solo desktop.
 - Strumenti: Node 24.11.1, Yarn 4.18.1 (`nodeLinker: node-modules`), Task 3.54, golangci-lint 2.15.0.
 - Dipendenze frontend effettive (da `yarn.lock`): React 19.3.1, MUI 9.6.0, `@milkdown/crepe` 7.23.0, Zustand 5.1.0, Vite 8.3.8, TypeScript 5.9.3, vitest 5.1.2, eslint 10.15, prettier 3.10.1, `@wailsio/runtime` 3.1.0.
@@ -30,7 +31,7 @@ TR-01 indica Wails v3 su Go 1.26 e TypeScript 5. In M0 servono versioni esatte e
 
 ## Conseguenze
 
-- Il default di gvm è ancora go1.24.12: serve `gvm use go1.27.4`, e `wails3` è installato solo in quel pkgset.
+- Il default di gvm è go1.24.12. Con `GOTOOLCHAIN=auto` il comando `go` passa da solo alla toolchain 1.26 richiesta, e i tool fissati non dipendono dal pkgset attivo: prima di questa scelta `task` falliva con `"wails3": executable file not found in $PATH` quando la shell usava go1.24.12.
 - La quarantena delle dipendenze ritarda gli aggiornamenti di qualche giorno, per scelta.
 - Firma e notarizzazione del pacchetto restano da decidere (M10).
 

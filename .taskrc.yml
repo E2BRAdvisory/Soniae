@@ -1,0 +1,6 @@
+# Task experiments for this project.
+experiments:
+  # Taskfile "env" must win over the OS environment: the root Taskfile puts
+  # .tools/bin (pinned wails3, golangci-lint) first on PATH, and without this
+  # the user's PATH would silently take precedence.
+  ENV_PRECEDENCE: 1
