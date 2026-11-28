@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MsixPackagingToolTemplate
+    xmlns="http://schemas.microsoft.com/msix/packaging/msixpackagingtool/template/2022">
+    <Settings
+        AllowTelemetry="false"
+        ApplyACLsToPackageFiles="true"
+        GenerateCommandLineFile="true"
+        AllowPromptForPassword="false">
+    </Settings>
+    <Installer
+        Path="soniae"
+        Arguments=""
+        InstallLocation="C:\Program Files\Efrem Ropelato\Soniae">
+    </Installer>
+    <PackageInformation
+        PackageName="Soniae"
+        PackageDisplayName="Soniae"
+        PublisherName="CN=Efrem Ropelato"
+        PublisherDisplayName="Efrem Ropelato"
+        Version="0.1.0.0"
+        PackageDescription="Studio editoriale local-first per opere narrative con LLM">
+        <Capabilities>
+            <Capability Name="runFullTrust" />
+            
+        </Capabilities>
+        <Applications>
+            <Application
+                Id="com.efremropelato.soniae"
+                Description="Studio editoriale local-first per opere narrative con LLM"
+                DisplayName="Soniae"
+                ExecutableName="soniae"
+                EntryPoint="Windows.FullTrustApplication">
+                
+            </Application>
+        </Applications>
+        <Resources>
+            <Resource Language="en-us" />
+        </Resources>
+        <Dependencies>
+            <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.19041.0" />
+        </Dependencies>
+        <Properties>
+            <Framework>false</Framework>
+            <DisplayName>Soniae</DisplayName>
+            <PublisherDisplayName>Efrem Ropelato</PublisherDisplayName>
+            <Description>Studio editoriale local-first per opere narrative con LLM</Description>
+            <Logo>Assets\AppIcon.png</Logo>
+        </Properties>
+    </PackageInformation>
+    <SaveLocation PackagePath="soniae.msix" />
+    <PackageIntegrity>
+        <CertificatePath></CertificatePath>
+    </PackageIntegrity>
+</MsixPackagingToolTemplate>

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=Soniae
+Comment=Studio editoriale local-first per opere narrative con LLM
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/soniae %u
+Terminal=false
+Type=Application
+Icon=soniae
+Categories=Utility;
+StartupWMClass=soniae
+
+ 
