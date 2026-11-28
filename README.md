@@ -2,7 +2,7 @@
 
 Studio editoriale desktop **local-first** per scrivere opere narrative lunghe orchestrando più LLM, locali o cloud con chiavi proprie (BYOK), nei ruoli di **Writer**, **Reviewer** e **Summarizer**.
 
-> Stato: **M2 completata (provider e driver OpenAI-compatible).** Il backend crea e apre i progetti `.soniae` e gestisce albero, scene, revisioni, Story Bible e ricerca; registra i provider, conserva le chiavi nel keyring di sistema, scopre i modelli e prova la connessione. Anthropic e Gemini sono registrabili ma non ancora collegabili, e la pipeline è ancora un segnaposto. L'interfaccia editoriale non esiste ancora e arriverà con le prossime milestone.
+> Stato: **M3 completata (pipeline Writer).** Il backend genera una scena in streaming con un modello locale o OpenAI-compatible, salva il risultato come revisione AI senza toccare la bozza dell'autore e adatta il contesto alla finestra del modello. Crea e apre i progetti `.soniae`, gestisce albero, scene, revisioni, Story Bible e ricerca, registra i provider e conserva le chiavi nel keyring di sistema. Anthropic e Gemini sono registrabili ma non ancora collegabili; Reviewer e Auto-Refine non sono ancora disponibili. Manca ancora l'interfaccia editoriale, che arriverà con le prossime milestone.
 
 ## Requisiti
 
@@ -43,6 +43,7 @@ internal/store        persistenza SQLite del file .soniae, con migrazioni e FTS5
 internal/appconfig    configurazione dell'app fuori dal progetto (provider, ruoli, progetti recenti)
 internal/keyring      chiavi API nel keyring del sistema
 internal/llm          driver dei provider (OpenAI-compatible), registro dei ruoli, SSE
+internal/engine       pipeline Writer: context packer, prompt, batching degli eventi
 frontend/             React 19 + TypeScript + Vite + MUI
 frontend/src/bindings binding generati con "task gen" (non si modificano a mano)
 build/                configurazione e asset di packaging per macOS, Windows e Linux

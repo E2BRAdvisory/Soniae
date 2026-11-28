@@ -1,6 +1,6 @@
 # Contratto dei servizi Go per il frontend
 
-Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M2**: ProjectService (M1) e ProviderService (M2) sono reali, StudioService è ancora uno stub (vedi sotto).
+Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M3**: ProjectService (M1), ProviderService (M2) e StudioService (M3, solo modalità Writer) sono reali.
 
 I binding sono generati con `task gen` in `frontend/src/bindings/github.com/efremropelato/soniae/internal/` e non si modificano a mano. Per i tipi e la loro documentazione la fonte è `domain/models.ts` e `services/models.ts` in quella cartella; i commenti vengono dal codice Go.
 
@@ -107,17 +107,53 @@ Campo del profilo di ogni ruolo ([ADR 0012](adr/0012-reasoning-e-adattamento-par
 
 Suggerimento per la Model Matrix: un select con la voce «Predefinito del provider» (valore `""`) e gli altri cinque valori. Per i modelli locali con thinking (Ollama, LM Studio) consigliare `none`: senza, il ragionamento può consumare tutti i token e la generazione fallisce con `reasoning_exhausted`.
 
-## StudioService (stub fino a M3)
+## StudioService
 
-Sorgente: `internal/services/studio_service.go`. Oggi emette eventi finti con un testo di esempio e **non scrive nulla** nel progetto: nessuna revisione, nessuna chiamata a un LLM.
+Sorgente: `internal/services/studio_service.go`. Esegue la pipeline di una scena sul progetto aperto. In M3 è disponibile solo la modalità `writer`: il Writer genera il testo a partire dal contesto della scena (sezione «Flusso consigliato») e il risultato è una **nuova revisione** `writer_ai`, non attiva. La bozza e le revisioni dell'autore non vengono mai modificate. Tutti i metodi richiedono un progetto aperto (`no_project_open`).
+
+Il servizio tiene **un engine per progetto**: i job spariscono alla chiusura o al cambio di progetto (all'uscita i job in corso sono annullati e attesi).
 
 | Metodo | Parametri | Ritorno | Note |
 | --- | --- | --- | --- |
-| `RunScenePipeline` | `sceneID: string, mode: PipelineMode` | `string` | Ritorna subito il `jobID`; il lavoro prosegue in una goroutine. `mode` vuoto o sconosciuto = `invalid_input`. |
-| `CancelJob` | `jobID: string` | `void` | `not_found` se il job non esiste o è già finito. |
-| `ListJobs` | nessuno | `JobInfo[] \| null` | I job in corso, dal più vecchio. |
+| `RunScenePipeline` | `sceneID: string, mode: PipelineMode` | `string` | Ritorna subito il `jobID`; il lavoro prosegue in una goroutine. `mode` vuoto o sconosciuto = `invalid_input`. Con `writer_review` e `auto_refine` risponde `mode_not_available`. Una scena con un job in corso: `scene_busy`. |
+| `CancelJob` | `jobID: string` | `void` | `not_found` se il job è sconosciuto o dimenticato. Su un job già concluso non fa nulla. |
+| `ListJobs` | nessuno | `JobInfo[] \| null` | I job in corso e gli ultimi 50 conclusi, dal più recente. |
+| `GetJob` | `jobID: string` | `JobInfo` | `not_found` se il job è sconosciuto o dimenticato. |
+| `AcceptMerge` | `sceneID, baseRevisionID, mergedMD: string` | `AcceptMergeResult` | Applica il testo scelto dall'autore ([ADR 0007](adr/0007-diff-merge.md)). |
 
-`PipelineMode`: `writer`, `writer_review`, `auto_refine` (nello stub tutte le modalità fanno lo stesso percorso: assembling, writing, completed).
+`PipelineMode`: `writer`, `writer_review`, `auto_refine`.
+
+`JobInfo`:
+
+| Campo | Significato |
+| --- | --- |
+| `jobId`, `sceneId`, `mode` | Identificano il job. |
+| `stage` | Fase corrente: `assembling`, `writing`, `completed`. |
+| `status` | `running`, `completed`, `failed`, `canceled`. |
+| `startedAt`, `finishedAt` | RFC 3339; `finishedAt` è `null` finché il job gira. |
+| `snapshotRevisionId` | La snapshot `human` presa prima della generazione: è la base del diff e il `baseRevisionID` di `AcceptMerge`. Vuoto finché il job non l'ha creata. |
+| `revisionId` | La revisione AI prodotta (non attiva). Vuoto finché non è salvata. |
+| `model` | Il modello che ha generato la revisione. |
+| `truncated` | `true` se il modello si è fermato per il limite di token di output: il testo è incompleto. |
+| `errorCode` | Il codice (vedi «Errori») di un job `failed`; vuoto altrimenti. Un job annullato ha `status` `canceled`. |
+
+`AcceptMergeResult`: `{ revision: Revision, draft: Draft }`, cioè la revisione `human` attiva (nuova, oppure quella esistente se il testo è identico) e la bozza che ora contiene il testo accettato. Il backend controlla due cose in una transazione: `baseRevisionID` deve essere ancora la revisione attiva della scena e la bozza deve essere ancora identica al contenuto di quella base. Altrimenti risponde `stale_base` e non cambia nulla.
+
+### Flusso consigliato per M4c
+
+1. Completare l'autosave in corso (`SaveDraft`) e bloccare la bozza nell'editor: il blocco è solo del frontend, il backend non lo impone (`SaveDraft` resta permesso durante il job).
+2. `RunScenePipeline(sceneID, "writer")` restituisce il `jobID`.
+3. Seguire gli eventi `soniae:pipeline:stage`, `soniae:writer:chunk` e `soniae:pipeline:error` ([Eventi push](#eventi-push-tr-04)) e mostrare il testo che arriva.
+4. A `stage` `completed`, `GetJob(jobID)` dà `revisionId` e `snapshotRevisionId`. Caricare la revisione con `GetRevision(revisionId)` e mostrarla come «Proposta AI». Se `truncated` è `true`, avvisare l'autore.
+5. Se l'autore accetta: `AcceptMerge(sceneID, snapshotRevisionId, testo)`. Il diff a blocchi arriva in M6: in M4c si accetta in blocco passando il testo AI come `mergedMD`. Con la risposta, sostituire la bozza e la `draftVersion` conservate con `draft`. Se scarta: non c'è nulla da annullare, la revisione AI resta nello storico.
+6. Con `stale_base` la scena è cambiata dopo la snapshot: ricaricarla con `GetScene` e far rivedere all'autore.
+
+Un job fallito o annullato non lascia revisioni AI (la snapshot `human` può esistere già: la prende `SnapshotScene`, senza duplicati se la bozza non è cambiata).
+
+Attenzione ai tempi:
+
+- Gli eventi di un job possono arrivare **prima** che `RunScenePipeline` restituisca il `jobID` (la goroutine parte subito). Associarli alla scena tramite `sceneId`, oppure bufferizzare gli eventi di `jobId` sconosciuti finché il `jobID` arriva.
+- Quando arriva l'evento finale (`completed` o `error`) il job è già concluso: `GetJob` e un nuovo `RunScenePipeline` sulla stessa scena funzionano subito.
 
 ## Errori
 
@@ -137,7 +173,13 @@ I messaggi non contengono SQL né percorsi completi. Il messaggio di un errore `
 | `not_found` | Nodo, scena, revisione, scheda Bible, bozza, job o file di progetto inesistenti. |
 | `invalid_input` | Argomenti malformati o fuori range: titolo vuoto, percorso vuoto o con `?`, tipo/stato/categoria sconosciuti, `details` non oggetto JSON, impostazioni fuori range, file di progetto già esistente alla creazione, destinazione della copia già esistente, file che non è un progetto Soniae, `status` su un atto o capitolo, collegare una Bible a un nodo che non è una scena. |
 | `invalid_hierarchy` | Nodo in un genitore non valido (atto non alla radice, capitolo fuori da un atto, scena fuori da un capitolo) o spostamento sotto sé stesso o un proprio discendente. |
-| `draft_conflict` | `SaveDraft` con `expectedVersion` diversa dalla `draftVersion` attuale. |
+| `draft_conflict` | `SaveDraft` con `expectedVersion` diversa dalla `draftVersion` attuale. Anche dalla pipeline: la bozza è cambiata due volte mentre il job partiva (arriva come `soniae:pipeline:error`). |
+| `scene_busy` | `RunScenePipeline` su una scena che ha già un job in corso. |
+| `mode_not_available` | `RunScenePipeline` con `writer_review` o `auto_refine`: in M3 esiste solo `writer`. |
+| `context_overflow` | Il system prompt, il beat e il testo attuale della scena non entrano nel budget del Writer, nemmeno dopo aver tolto il contesto opzionale ([ADR 0009](adr/0009-budget-token.md)). Si rileva prima di chiamare il provider: alzare la finestra di contesto nel profilo o accorciare il testo. Diverso da `context_length`, che è il rifiuto del provider. |
+| `stale_base` | `AcceptMerge` con una base non più attiva o con la bozza cambiata dopo la snapshot. Ricaricare la scena. |
+| `empty_response` | Il modello ha risposto senza testo. |
+| `shutting_down` | L'app sta chiudendo e non accetta nuovi job. |
 | `no_project_open` | Metodo di progetto senza progetto aperto. |
 | `project_locked` | `OpenProject` su un file già aperto da un altro processo (lock esclusivo, ADR 0002). |
 | `newer_schema` | Il file è stato creato da una versione più recente di Soniae. |
@@ -165,9 +207,9 @@ Dal backend verso React, con nomi e payload fissi (`internal/services/events.go`
 | `soniae:reviewer:report` | `ReviewerReportEvent` `{ jobId, sceneId, revisionId, report }` | Report strutturato del Reviewer. |
 | `soniae:pipeline:error` | `PipelineErrorEvent` `{ jobId, sceneId, code, message }` | Fine anomala del job. Il messaggio non contiene mai chiavi o header di autenticazione. |
 
-Un job annullato con `CancelJob` termina con `soniae:pipeline:error` con `code` `"canceled"`: va trattato come chiusura normale, senza avviso di errore. Un job terminato bene chiude con `soniae:pipeline:stage` a `completed`.
+Un job annullato con `CancelJob` (o dalla chiusura del progetto) termina con `soniae:pipeline:error` con `code` `"canceled"`: va trattato come chiusura normale, senza avviso di errore. Un job terminato bene chiude con `soniae:pipeline:stage` a `completed`.
 
-Stato attuale: lo stub di StudioService emette solo `stage` (`assembling`, `writing`, `completed`), `chunk` ed eventualmente `error` con codice `canceled`. `soniae:reviewer:report` e le fasi `reviewing` e `refining` non vengono ancora emessi.
+Stato attuale (M3): la pipeline emette `stage` (`assembling`, `writing`, `completed`), `chunk` ed eventualmente `error`. `iteration` vale sempre 0. `soniae:reviewer:report` e le fasi `reviewing` e `refining` non vengono ancora emessi. Gli eventi di un job possono arrivare prima che `RunScenePipeline` restituisca il `jobID` (vedi «StudioService»).
 
 ## Note sul generatore di binding
 
@@ -197,7 +239,7 @@ Stato attuale: lo stub di StudioService emette solo `stage` (`assembling`, `writ
 - Prima di salvare una versione, completare l'autosave in corso, altrimenti lo snapshot usa una bozza più vecchia.
 - Portare una scena a `approved` con `UpdateNode` crea la revisione nella stessa transazione, senza duplicati.
 - Le revisioni sono immutabili: l'interfaccia non ha un «modifica revisione».
-- L'accettazione di un merge a blocchi dal diff non è ancora disponibile (M6).
+- `AcceptMerge` accetta un testo fuso ([ADR 0007](adr/0007-diff-merge.md)); il diff a blocchi nell'interfaccia non è ancora disponibile (M6).
 
 ### Dialog nativi e progetti recenti
 

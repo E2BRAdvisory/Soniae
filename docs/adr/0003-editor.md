@@ -26,4 +26,5 @@ Il diagramma indica TipTap, la specifica (TR-01) Milkdown. Il testo AI e quello 
 
 - `canonicalize()` va applicata ovunque si confrontino o si salvino testi.
 - Il blocco della bozza durante il job impedisce modifiche concorrenti, ma l'autore non può scrivere nella scena mentre il job gira.
+- Nota (M3): il blocco esiste solo nel frontend. Il backend non lo impone (`SaveDraft` funziona anche durante il job) e non perde mai testo: il job lavora sulla snapshot presa all'avvio e `AcceptMerge` rifiuta con `stale_base` se la bozza è cambiata dopo di essa. Vedi [ADR 0007](0007-diff-merge.md).
 - Non ancora verificato: il comportamento di Crepe con `canonicalize()` è da provare in M4. Il piano riporta gli spike precedenti su Crepe in `.claude/roadmap/`, non rieseguiti in M0.
