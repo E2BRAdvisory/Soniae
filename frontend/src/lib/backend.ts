@@ -12,6 +12,8 @@ export {
 export type { RecentProject } from "../bindings/github.com/efremropelato/soniae/internal/services";
 export {
   AuthorType,
+  ProviderKind,
+  Role,
   BibleCategory,
   JobStatus,
   NodeType,
@@ -21,12 +23,17 @@ export {
 export type {
   BibleEntry,
   BibleEntryInput,
+  ConnectionTest,
   Draft,
   JobInfo,
+  ModelInfo,
   Node,
   ProjectMeta,
   ProjectSettings,
+  ProviderConfig,
   ReviewCriterion,
+  RoleMatrix,
+  RoleProfile,
   RevisionSummary,
   Revision,
   Scene,

@@ -125,10 +125,12 @@ describe("pipelineStore: start", () => {
     expect(listenerCount(EVENTS.pipelineStage)).toBe(1);
     expect(listenerCount(EVENTS.writerChunk)).toBe(1);
     expect(listenerCount(EVENTS.pipelineError)).toBe(1);
+    expect(listenerCount(EVENTS.configChanged)).toBe(1);
     off();
     expect(listenerCount(EVENTS.pipelineStage)).toBe(0);
     expect(listenerCount(EVENTS.writerChunk)).toBe(0);
     expect(listenerCount(EVENTS.pipelineError)).toBe(0);
+    expect(listenerCount(EVENTS.configChanged)).toBe(0);
   });
 
   it("refuses an empty beat without calling the backend", async () => {
@@ -198,6 +200,26 @@ describe("pipelineStore: start", () => {
     expect(job().status).toBe("failed");
     expect(job().error?.code).toBe("role_not_configured");
     expect(useSceneStore.getState().locked).toBe(false);
+  });
+});
+
+describe("pipelineStore: configuration changes", () => {
+  it("drops a role_not_configured failure when the Model Matrix changes, keeps other failures", async () => {
+    await open();
+    StudioService.RunScenePipeline.mockRejectedValueOnce(appError("role_not_configured"));
+    await act(async () => {
+      await usePipelineStore.getState().generate();
+    });
+    expect(job().error?.code).toBe("role_not_configured");
+    act(() => emit(EVENTS.configChanged, {}));
+    expect(job()).toBeUndefined();
+
+    StudioService.RunScenePipeline.mockRejectedValueOnce(appError("empty_response"));
+    await act(async () => {
+      await usePipelineStore.getState().generate();
+    });
+    act(() => emit(EVENTS.configChanged, {}));
+    expect(job().error?.code).toBe("empty_response");
   });
 });
 

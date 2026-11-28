@@ -10,7 +10,17 @@
  *   }));
  */
 import { vi } from "vitest";
-import type { BibleEntry, Draft, Node, ProjectSettings, Scene, TreeNode } from "../lib/backend";
+import type {
+  BibleEntry,
+  Draft,
+  Node,
+  ProjectSettings,
+  ProviderConfig,
+  RoleMatrix,
+  RoleProfile,
+  Scene,
+  TreeNode,
+} from "../lib/backend";
 
 export const ProjectService = {
   GetProjectMeta: vi.fn(),
@@ -53,10 +63,22 @@ export const StudioService = {
   AcceptMerge: vi.fn(),
 };
 
+export const ProviderService = {
+  ListProviders: vi.fn(),
+  SaveProvider: vi.fn(),
+  DeleteProvider: vi.fn(),
+  SetAPIKey: vi.fn(),
+  DiscoverModels: vi.fn(),
+  TestConnection: vi.fn(),
+  GetRoleMatrix: vi.fn(),
+  SetRoleMatrix: vi.fn(),
+  GetConfigWarnings: vi.fn(),
+};
+
 export const servicesModule = {
   ProjectService,
   AppService,
-  ProviderService: {},
+  ProviderService,
   StudioService,
 };
 
@@ -94,6 +116,7 @@ export function resetBackend(): void {
     ...Object.values(ProjectService),
     ...Object.values(AppService),
     ...Object.values(StudioService),
+    ...Object.values(ProviderService),
   ]) {
     fn.mockReset();
   }
@@ -111,6 +134,50 @@ export function resetBackend(): void {
   AppService.OpenModelMatrix.mockResolvedValue(undefined);
   StudioService.CancelJob.mockResolvedValue(undefined);
   StudioService.ListJobs.mockResolvedValue([]);
+  ProviderService.ListProviders.mockResolvedValue([]);
+  ProviderService.GetRoleMatrix.mockResolvedValue(roleMatrix());
+  ProviderService.GetConfigWarnings.mockResolvedValue([]);
+}
+
+export function roleMatrix(over: Partial<RoleMatrix> = {}): RoleMatrix {
+  const base = { providerId: "", model: "", topP: null, systemPrompt: "", reasoningBudget: 0 };
+  return {
+    writer: {
+      ...base,
+      role: "writer" as RoleProfile["role"],
+      temperature: 0.75,
+      maxOutputTokens: 4096,
+      contextWindow: 8192,
+      reasoningEffort: "",
+    },
+    reviewer: {
+      ...base,
+      role: "reviewer" as RoleProfile["role"],
+      temperature: 0.15,
+      maxOutputTokens: 2048,
+      contextWindow: 8192,
+      reasoningEffort: "",
+    },
+    summarizer: {
+      ...base,
+      role: "summarizer" as RoleProfile["role"],
+      temperature: 0.3,
+      maxOutputTokens: 1024,
+      contextWindow: 8192,
+      reasoningEffort: "",
+    },
+    ...over,
+  };
+}
+
+export function providerConfig(over: Partial<ProviderConfig> & { id: string }): ProviderConfig {
+  return {
+    name: over.id,
+    kind: "openai_compatible" as ProviderConfig["kind"],
+    baseUrl: "http://localhost:11434/v1",
+    hasApiKey: false,
+    ...over,
+  };
 }
 
 export function settings(over: Partial<ProjectSettings> = {}): ProjectSettings {

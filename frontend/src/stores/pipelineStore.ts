@@ -305,12 +305,34 @@ function route(b: Buffered) {
   dispatch(b);
 }
 
+/** Failures the author fixes in the Model Matrix (another window). */
+const CONFIG_ERROR_CODES: ReadonlySet<ErrorCode> = new Set([
+  "role_not_configured",
+  "auth",
+  "keyring_unavailable",
+  "unsupported_kind",
+]);
+
+/**
+ * soniae:config:changed: a failed job whose cause was the configuration is
+ * dropped, so the stale «configura la Model Matrix» alert goes away and
+ * «Genera» is available again. Other jobs are untouched.
+ */
+function dropConfigErrors(): void {
+  for (const [sceneId, j] of Object.entries(get().byScene)) {
+    if (j.status === "failed" && j.error && CONFIG_ERROR_CODES.has(j.error.code)) {
+      removeEntry(sceneId);
+    }
+  }
+}
+
 /**
  * Subscribes (once) to the pipeline events; returns the unsubscribe function.
  * Mounted by the Main Studio workspace, which is rebuilt for every project.
  */
 export function startPipelineListeners(): () => void {
   const offs = [
+    onEvent(EVENTS.configChanged, dropConfigErrors),
     onEvent(EVENTS.pipelineStage, (ev) => route({ kind: "stage", ev })),
     onEvent(EVENTS.writerChunk, (ev) => route({ kind: "chunk", ev })),
     onEvent(EVENTS.pipelineError, (ev) => route({ kind: "error", ev })),
