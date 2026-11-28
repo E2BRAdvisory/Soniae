@@ -1,12 +1,17 @@
+import { useEffect, type ReactNode } from "react";
 import { Box } from "@mui/material";
+import { BibleView } from "../features/bible/BibleView";
+import { ProjectView } from "../features/project/ProjectView";
 import { EditorPane } from "../features/editor/EditorPane";
-import { InspectorPlaceholder } from "../features/inspector/InspectorPlaceholder";
+import { Inspector } from "../features/inspector/Inspector";
 import { Navigator } from "../features/navigator/Navigator";
 import { NewProjectDialog } from "../features/start/NewProjectDialog";
 import { ProjectErrorAlert, StartScreen } from "../features/start/StartScreen";
+import { useBibleStore } from "../stores/bibleStore";
 import { useProjectStore } from "../stores/projectStore";
-import { useUiStore } from "../stores/uiStore";
+import { useUiStore, type StudioView } from "../stores/uiStore";
 import { TopBar } from "./TopBar";
+import { VIEW_TABS } from "./views";
 import { useMainStudioEvents } from "./useMainStudioEvents";
 
 const NAVIGATOR_WIDTH = 300;
@@ -48,8 +53,18 @@ export function MainStudio() {
 
 function Workspace() {
   const focusMode = useUiStore((s) => s.focusMode);
-  const navigatorOpen = useUiStore((s) => s.navigatorOpen) && !focusMode;
-  const inspectorOpen = useUiStore((s) => s.inspectorOpen) && !focusMode;
+  const view = useUiStore((s) => s.view);
+  const visited = useUiStore((s) => s.visited);
+  const manuscript = view === "manuscript";
+  const navigatorOpen = useUiStore((s) => s.navigatorOpen) && !focusMode && manuscript;
+  const inspectorOpen = useUiStore((s) => s.inspectorOpen) && !focusMode && manuscript;
+  const loadBible = useBibleStore((s) => s.load);
+
+  // The workspace is remounted for every project (key=generation): this loads the
+  // entries of the new project; the Inspector tags need them in every view.
+  useEffect(() => {
+    void loadBible();
+  }, [loadBible]);
 
   return (
     <Box sx={{ height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
@@ -62,7 +77,7 @@ function Workspace() {
           gridTemplateColumns: `${navigatorOpen ? NAVIGATOR_WIDTH : 0}px minmax(0, 1fr) ${inspectorOpen ? INSPECTOR_WIDTH : 0}px`,
         }}
       >
-        {/* Panels stay mounted when hidden: their state (open scene, tree) survives. */}
+        {/* Panels and views stay mounted when hidden: their state (open scene, tree, drafts) survives. */}
         <Box
           component="nav"
           aria-label="Navigator"
@@ -79,10 +94,24 @@ function Workspace() {
         </Box>
         <Box
           component="main"
-          aria-label="Editor"
+          aria-label={
+            manuscript ? "Editor" : (VIEW_TABS.find((t) => t.value === view)?.label ?? "Editor")
+          }
           sx={{ minWidth: 0, minHeight: 0, bgcolor: "background.paper" }}
         >
-          <EditorPane />
+          <ViewPanel view="manuscript" active={manuscript}>
+            <EditorPane />
+          </ViewPanel>
+          {visited.bible && (
+            <ViewPanel view="bible" active={view === "bible"}>
+              <BibleView />
+            </ViewPanel>
+          )}
+          {visited.project && (
+            <ViewPanel view="project" active={view === "project"}>
+              <ProjectView />
+            </ViewPanel>
+          )}
         </Box>
         <Box
           component="aside"
@@ -96,9 +125,31 @@ function Workspace() {
             display: inspectorOpen ? "block" : "none",
           }}
         >
-          <InspectorPlaceholder />
+          <Inspector />
         </Box>
       </Box>
+    </Box>
+  );
+}
+
+function ViewPanel({
+  view,
+  active,
+  children,
+}: {
+  view: StudioView;
+  active: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Box
+      role="tabpanel"
+      id={`view-panel-${view}`}
+      aria-labelledby={`view-tab-${view}`}
+      hidden={!active}
+      sx={{ height: "100%", minHeight: 0, display: active ? "block" : "none" }}
+    >
+      {children}
     </Box>
   );
 }

@@ -477,6 +477,27 @@ describe("drag and drop", () => {
   });
 });
 
+describe("selection for the Inspector", () => {
+  it("activating a chapter selects it; activating a scene selects and opens it", async () => {
+    await renderNavigator();
+    await userEvent.click(row("capitolo Capitolo c1"));
+    expect(useTreeStore.getState().selectedId).toBe("c1");
+    expect(ProjectService.GetScene).not.toHaveBeenCalled();
+
+    ProjectService.GetScene.mockResolvedValue(scene("s2", "testo"));
+    await userEvent.click(row("scena Scena s2"));
+    expect(useTreeStore.getState().selectedId).toBe("s2");
+    await waitFor(() => expect(useSceneStore.getState().sceneId).toBe("s2"));
+  });
+
+  it("is cleared with the rest of the tree when the project changes", async () => {
+    await renderNavigator();
+    await userEvent.click(row("atto Atto a1"));
+    useTreeStore.getState().reset();
+    expect(useTreeStore.getState().selectedId).toBeNull();
+  });
+});
+
 describe("project change", () => {
   it("drops stale answers: a tree that arrives after reset is ignored", async () => {
     let resolve!: (t: TreeNode[]) => void;

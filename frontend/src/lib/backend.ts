@@ -10,11 +10,21 @@ export {
   StudioService,
 } from "../bindings/github.com/efremropelato/soniae/internal/services";
 export type { RecentProject } from "../bindings/github.com/efremropelato/soniae/internal/services";
-export { NodeType, SceneStatus } from "../bindings/github.com/efremropelato/soniae/internal/domain";
+export {
+  AuthorType,
+  BibleCategory,
+  NodeType,
+  SceneStatus,
+} from "../bindings/github.com/efremropelato/soniae/internal/domain";
 export type {
+  BibleEntry,
+  BibleEntryInput,
   Draft,
   Node,
   ProjectMeta,
+  ProjectSettings,
+  ReviewCriterion,
+  RevisionSummary,
   Scene,
   TreeNode,
 } from "../bindings/github.com/efremropelato/soniae/internal/domain";

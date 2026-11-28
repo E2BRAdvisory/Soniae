@@ -7,11 +7,14 @@ type TreeStatus = "idle" | "loading" | "ready" | "error";
 
 interface TreeState {
   tree: TreeNode[];
+  /** Node last activated in the Navigator (the Inspector shows acts and chapters from it). */
+  selectedId: string | null;
   status: TreeStatus;
   /** User-facing message of the last failed operation. */
   error: string | null;
   /** True while a mutation is in flight. */
   busy: boolean;
+  selectNode: (id: string | null) => void;
   load: () => Promise<void>;
   /** Reloads the tree without touching the status: used after autosaves. */
   refresh: () => Promise<void>;
@@ -69,9 +72,11 @@ export const useTreeStore = create<TreeState>()((set, get) => {
 
   return {
     tree: [],
+    selectedId: null,
     status: "idle",
     error: null,
     busy: false,
+    selectNode: (id) => set({ selectedId: id }),
     load: async () => {
       const e = epoch;
       set({ status: "loading", error: null });
@@ -124,7 +129,7 @@ export const useTreeStore = create<TreeState>()((set, get) => {
     clearError: () => set({ error: null }),
     reset: () => {
       epoch++;
-      set({ tree: [], status: "idle", error: null, busy: false });
+      set({ tree: [], selectedId: null, status: "idle", error: null, busy: false });
     },
   };
 });

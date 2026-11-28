@@ -10,7 +10,7 @@
  *   }));
  */
 import { vi } from "vitest";
-import type { Draft, Node, Scene, TreeNode } from "../lib/backend";
+import type { BibleEntry, Draft, Node, ProjectSettings, Scene, TreeNode } from "../lib/backend";
 
 export const ProjectService = {
   GetProjectMeta: vi.fn(),
@@ -29,6 +29,14 @@ export const ProjectService = {
   GetScene: vi.fn(),
   SaveDraft: vi.fn(),
   SnapshotScene: vi.fn(),
+  GetProjectSettings: vi.fn(),
+  UpdateProjectMeta: vi.fn(),
+  UpdateProjectSettings: vi.fn(),
+  ListRevisions: vi.fn(),
+  ListBible: vi.fn(),
+  SaveBibleEntry: vi.fn(),
+  DeleteBibleEntry: vi.fn(),
+  LinkBible: vi.fn(),
 };
 
 export const AppService = {
@@ -79,8 +87,35 @@ export function resetBackend(): void {
   ProjectService.RemoveRecentProject.mockResolvedValue(undefined);
   ProjectService.CloseProject.mockResolvedValue(undefined);
   ProjectService.GetTree.mockResolvedValue([]);
+  ProjectService.ListBible.mockResolvedValue([]);
+  ProjectService.ListRevisions.mockResolvedValue([]);
+  ProjectService.GetProjectSettings.mockResolvedValue(settings());
+  ProjectService.LinkBible.mockResolvedValue(undefined);
+  ProjectService.DeleteBibleEntry.mockResolvedValue(undefined);
   AppService.FlushDone.mockResolvedValue(undefined);
   AppService.OpenModelMatrix.mockResolvedValue(undefined);
+}
+
+export function settings(over: Partial<ProjectSettings> = {}): ProjectSettings {
+  return {
+    refineThreshold: 7,
+    refineMaxLoops: 2,
+    reviewCriteria: [],
+    contextParagraphs: 3,
+    ...over,
+  };
+}
+
+export function bibleEntry(
+  over: Partial<BibleEntry> & { id: string; category: BibleEntry["category"] },
+): BibleEntry {
+  return {
+    name: over.id,
+    summary: "",
+    details: {},
+    updatedAt: "2026-11-28T10:00:00Z",
+    ...over,
+  };
 }
 
 export function node(over: Partial<Node> & { id: string }): Node {

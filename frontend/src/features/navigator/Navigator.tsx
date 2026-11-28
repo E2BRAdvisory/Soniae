@@ -176,6 +176,7 @@ export function Navigator() {
         setFocusId(id);
         const node = findNode(useTreeStore.getState().tree, id);
         if (!node) return;
+        useTreeStore.getState().selectNode(id);
         if (node.type === NodeType.NodeScene) void useSceneStore.getState().openScene(id);
       },
       onFocusRow: (id) => setFocusId(id),
@@ -312,6 +313,7 @@ export function Navigator() {
       case "Enter":
       case " ":
         e.preventDefault();
+        useTreeStore.getState().selectNode(id);
         if (node.type === NodeType.NodeScene) void useSceneStore.getState().openScene(id);
         else toggle(id);
         break;

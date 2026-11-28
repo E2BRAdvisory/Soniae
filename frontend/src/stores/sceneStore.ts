@@ -10,18 +10,27 @@
  *  - flush() saves now (editor blur, scene switch, project close, menu
  *    actions, soniae:app:flush);
  *  - on draft_conflict the local text is kept and the author chooses.
+ *
+ * The scene metadata edited in the Inspector live here too, because they
+ * must be saved with the same discipline (never lost on a scene switch):
+ *  - the beat is saved 1 s after the last edit (UpdateNode) and flushed with
+ *    the draft (blur, scene switch, project close, app flush);
+ *  - title, editorial status and Story Bible tags are saved at once.
  */
 import { create } from "zustand";
-import { ProjectService, type Draft, type Node } from "../lib/backend";
+import { ProjectService, type Draft, type Node, type SceneStatus } from "../lib/backend";
 import { errorCode, messageForCode, userMessage } from "../lib/errors";
 import { useStatsStore } from "./statsStore";
 import { useTreeStore } from "./treeStore";
 
 /** Inactivity before an autosave (FR-04, NFR resilience). */
 export const AUTOSAVE_DELAY_MS = 3000;
+/** Inactivity before the beat is saved (Inspector). */
+export const BEAT_SAVE_DELAY_MS = 1000;
 
 export type SaveStatus = "saved" | "saving" | "dirty" | "error";
 export type LoadStatus = "idle" | "loading" | "ready" | "error";
+export type BeatStatus = "saved" | "dirty" | "saving" | "error";
 
 export interface ConflictState {
   /** The author's text at the time of the conflict: never discarded silently. */
@@ -52,6 +61,14 @@ interface SceneState {
   saveError: string | null;
   conflict: ConflictState | null;
   notice: VersionNotice | null;
+  /** Story Bible entries tagged on the open scene. */
+  bibleIds: string[];
+  beatStatus: BeatStatus;
+  beatError: string | null;
+  /** Last failure of a title, status or tag change (Italian message). */
+  metaError: string | null;
+  /** Bumped when a revision may have been created: the Inspector reloads its list. */
+  revisionsVersion: number;
 
   /** Opens a scene (saving the current one first). False if it could not switch. */
   openScene: (id: string) => Promise<boolean>;
@@ -59,8 +76,20 @@ interface SceneState {
   setContent: (md: string, key: number) => void;
   /** Called by the editor once created, with the canonical form of the loaded text. */
   setBaseline: (canonical: string, key: number) => void;
-  /** Saves pending text now. Resolves true when nothing is left unsaved. */
+  /** Saves pending text and beat now. Resolves true when nothing is left unsaved. */
   flush: () => Promise<boolean>;
+  /** Inspector: the beat changed; it is saved after a short pause. */
+  setBeat: (text: string) => void;
+  /** Saves the pending beat now. */
+  flushBeat: () => Promise<boolean>;
+  saveTitle: (title: string) => Promise<boolean>;
+  /** Changes the editorial status (the draft is saved first). */
+  setStatus: (status: SceneStatus) => Promise<boolean>;
+  /** Tags or untags a Story Bible entry on the open scene. */
+  linkBible: (bibleId: string, linked: boolean) => Promise<boolean>;
+  /** A Story Bible entry was deleted: the backend removed its links. */
+  dropBibleId: (bibleId: string) => void;
+  clearMetaError: () => void;
   /** «Salva versione»: flushes the draft, then SnapshotScene. */
   saveVersion: () => Promise<void>;
   resolveConflict: (choice: "local" | "remote") => Promise<void>;
@@ -81,6 +110,10 @@ let inflight: Promise<SaveResult> | null = null;
 let epoch = 0;
 let openToken = 0;
 let noticeId = 0;
+/** Beat typed in the Inspector and not yet saved. */
+let pendingBeat: { sceneId: string; text: string } | null = null;
+let beatTimer: ReturnType<typeof setTimeout> | null = null;
+let beatInflight: Promise<SaveResult> | null = null;
 
 /**
  * Milkdown reports changes with a 200 ms debounce. The mounted editor
@@ -105,7 +138,18 @@ function clearTimer() {
   }
 }
 
+function clearBeatTimer() {
+  if (beatTimer !== null) {
+    clearTimeout(beatTimer);
+    beatTimer = null;
+  }
+}
+
 const INITIAL = {
+  bibleIds: [] as string[],
+  beatStatus: "saved" as BeatStatus,
+  beatError: null,
+  metaError: null,
   sceneId: null,
   node: null,
   loadStatus: "idle" as LoadStatus,
@@ -122,9 +166,69 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     clearTimer();
     timer = setTimeout(() => {
       timer = null;
-      void get().flush();
+      void flushDraft();
     }, AUTOSAVE_DELAY_MS);
   }
+
+  function scheduleBeat() {
+    clearBeatTimer();
+    beatTimer = setTimeout(() => {
+      beatTimer = null;
+      void flushBeat();
+    }, BEAT_SAVE_DELAY_MS);
+  }
+
+  function startBeatSave(p: { sceneId: string; text: string }): Promise<SaveResult> {
+    const e = epoch;
+    set({ beatStatus: "saving", beatError: null });
+    const run = async (): Promise<SaveResult> => {
+      try {
+        const saved = await ProjectService.UpdateNode({
+          id: p.sceneId,
+          title: null,
+          beatPrompt: p.text,
+          status: null,
+        });
+        if (e !== epoch) return "stale";
+        const newer = pendingBeat !== p;
+        if (!newer) pendingBeat = null;
+        const cur = get().node;
+        set({
+          // Only the beat comes from the answer: the text the author is typing is not touched.
+          node: cur && cur.id === saved.id ? { ...cur, beatPrompt: saved.beatPrompt } : cur,
+          beatStatus: newer ? "dirty" : "saved",
+          beatError: null,
+        });
+        if (newer) scheduleBeat();
+        void useTreeStore.getState().refresh();
+        return "ok";
+      } catch (err) {
+        if (e !== epoch) return "stale";
+        set({ beatStatus: "error", beatError: userMessage(err) });
+        return "error";
+      }
+    };
+    const p2: Promise<SaveResult> = run().finally(() => {
+      if (beatInflight === p2) beatInflight = null;
+    });
+    beatInflight = p2;
+    return p2;
+  }
+
+  const flushBeat = async (): Promise<boolean> => {
+    clearBeatTimer();
+    for (;;) {
+      if (beatInflight) {
+        const r = await beatInflight;
+        if (r !== "ok") return r === "stale";
+        continue;
+      }
+      const p = pendingBeat;
+      if (!p) return true;
+      const r = await startBeatSave(p);
+      if (r !== "ok") return r === "stale";
+    }
+  };
 
   function startSave(): Promise<SaveResult> {
     const e = epoch;
@@ -191,7 +295,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     }
   }
 
-  const flush = async (): Promise<boolean> => {
+  const flushDraft = async (): Promise<boolean> => {
     clearTimer();
     if (editorSource) get().setContent(editorSource.read(), editorSource.key);
     for (;;) {
@@ -210,10 +314,38 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     }
   };
 
+  /** Draft and beat are saved together; both must succeed. */
+  const flush = async (): Promise<boolean> => {
+    const [draftOk, beatOk] = await Promise.all([flushDraft(), flushBeat()]);
+    return draftOk && beatOk;
+  };
+
+  /** Runs an Inspector change on the open scene; stale answers are dropped. */
+  async function mutateScene(
+    op: (id: string) => Promise<void>,
+    onError?: (message: string) => string,
+  ): Promise<boolean> {
+    const id = get().sceneId;
+    if (!id || get().loadStatus !== "ready") return false;
+    const e = epoch;
+    set({ metaError: null });
+    try {
+      await op(id);
+      return e === epoch;
+    } catch (err) {
+      if (e === epoch) {
+        const msg = userMessage(err);
+        set({ metaError: onError ? onError(msg) : msg });
+      }
+      return false;
+    }
+  }
+
   return {
     ...INITIAL,
     editorKey: 0,
     notice: null,
+    revisionsVersion: 0,
 
     openScene: async (id) => {
       const cur = get();
@@ -236,6 +368,8 @@ export const useSceneStore = create<SceneState>()((set, get) => {
 
       epoch++;
       clearTimer();
+      clearBeatTimer();
+      pendingBeat = null;
       content = "";
       savedContent = "";
       useStatsStore.getState().reset();
@@ -249,6 +383,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
         useStatsStore.getState().update(content);
         set({
           node: scene.node,
+          bibleIds: scene.bibleIds ?? [],
           loadStatus: "ready",
           loadedContent: content,
           draftVersion: scene.draft.draftVersion,
@@ -291,6 +426,83 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     },
 
     flush,
+    flushBeat,
+
+    setBeat: (text) => {
+      const s = get();
+      if (!s.sceneId || s.loadStatus !== "ready") return;
+      pendingBeat = { sceneId: s.sceneId, text };
+      if (s.node && text === s.node.beatPrompt && !beatInflight) {
+        // Back to the stored beat: nothing to write.
+        pendingBeat = null;
+        clearBeatTimer();
+        if (s.beatStatus !== "saved") set({ beatStatus: "saved", beatError: null });
+        return;
+      }
+      if (s.beatStatus !== "dirty" && s.beatStatus !== "saving") {
+        set({ beatStatus: "dirty", beatError: null });
+      }
+      scheduleBeat();
+    },
+
+    saveTitle: (title) =>
+      mutateScene(async (id) => {
+        const saved = await ProjectService.UpdateNode({
+          id,
+          title,
+          beatPrompt: null,
+          status: null,
+        });
+        if (get().sceneId !== id) return;
+        const cur = get().node;
+        set({ node: cur ? { ...cur, title: saved.title } : saved });
+        void useTreeStore.getState().refresh();
+      }),
+
+    setStatus: async (status) => {
+      if (!get().sceneId) return false;
+      // Approving snapshots the stored draft: it must be up to date.
+      if (!(await flush())) {
+        set({
+          metaError:
+            "Il testo della scena non è stato salvato: lo stato non è stato cambiato. Riprova quando il salvataggio riesce.",
+        });
+        return false;
+      }
+      return mutateScene(async (id) => {
+        const saved = await ProjectService.UpdateNode({
+          id,
+          title: null,
+          beatPrompt: null,
+          status,
+        });
+        if (get().sceneId !== id) return;
+        const cur = get().node;
+        set({
+          node: cur
+            ? { ...cur, status: saved.status, activeRevisionId: saved.activeRevisionId }
+            : saved,
+          revisionsVersion: get().revisionsVersion + 1,
+        });
+        void useTreeStore.getState().refresh();
+      });
+    },
+
+    linkBible: (bibleId, linked) =>
+      mutateScene(async (id) => {
+        await ProjectService.LinkBible(id, bibleId, linked);
+        if (get().sceneId !== id) return;
+        const ids = get().bibleIds.filter((b) => b !== bibleId);
+        set({ bibleIds: linked ? [...ids, bibleId] : ids });
+      }),
+
+    dropBibleId: (bibleId) => {
+      if (get().bibleIds.includes(bibleId)) {
+        set({ bibleIds: get().bibleIds.filter((b) => b !== bibleId) });
+      }
+    },
+
+    clearMetaError: () => set({ metaError: null }),
 
     saveVersion: async () => {
       const id = get().sceneId;
@@ -306,6 +518,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
         const rev = await ProjectService.SnapshotScene(id);
         if (get().sceneId !== id) return;
         note("success", `Versione ${rev.versionNum} salvata.`);
+        set({ revisionsVersion: get().revisionsVersion + 1 });
         void useTreeStore.getState().refresh();
       } catch (err) {
         if (get().sceneId === id) note("error", userMessage(err));
@@ -352,10 +565,12 @@ export const useSceneStore = create<SceneState>()((set, get) => {
       epoch++;
       openToken++;
       clearTimer();
+      clearBeatTimer();
+      pendingBeat = null;
       content = "";
       savedContent = "";
       useStatsStore.getState().reset();
-      set({ ...INITIAL, notice: null });
+      set({ ...INITIAL, notice: null, revisionsVersion: 0 });
     },
   };
 });

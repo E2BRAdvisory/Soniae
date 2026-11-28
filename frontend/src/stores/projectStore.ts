@@ -1,9 +1,13 @@
 import { create } from "zustand";
 import { ProjectService, type RecentProject } from "../lib/backend";
 import { errorCode, userMessage } from "../lib/errors";
+import { useBibleStore } from "./bibleStore";
+import { useProjectMetaStore } from "./projectMetaStore";
+import { useRevisionsStore } from "./revisionsStore";
 import { useSceneStore } from "./sceneStore";
 import { useStatsStore } from "./statsStore";
 import { useTreeStore } from "./treeStore";
+import { useUiStore } from "./uiStore";
 
 export interface OpenProjectInfo {
   /** Empty when only the title is known (project already open at startup). */
@@ -42,6 +46,8 @@ interface ProjectState {
   /** Applies soniae:project:changed (or the answer of Create/Open). */
   applyChanged: (open: boolean, path: string, title: string) => void;
   clearError: () => void;
+  /** The project title changed (UpdateProjectMeta): the top bar follows. */
+  setTitle: (title: string) => void;
 }
 
 /** Default project title from a file path: file name without extension. */
@@ -55,6 +61,10 @@ function resetWorkspace() {
   useSceneStore.getState().reset();
   useTreeStore.getState().reset();
   useStatsStore.getState().reset();
+  useBibleStore.getState().reset();
+  useProjectMetaStore.getState().reset();
+  useRevisionsStore.getState().reset();
+  useUiStore.getState().reset();
 }
 
 export const useProjectStore = create<ProjectState>()((set, get) => {
@@ -213,5 +223,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => {
     },
 
     clearError: () => set({ error: null }),
+
+    setTitle: (title) => set((s) => (s.project ? { project: { ...s.project, title } } : {})),
   };
 });
