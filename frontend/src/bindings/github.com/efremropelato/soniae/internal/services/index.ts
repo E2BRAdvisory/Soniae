@@ -23,6 +23,7 @@ export type {
     AppFlushEvent,
     ConfigChangedEvent,
     MenuEvent,
+    OpenProjectInfo,
     PingResult,
     PipelineErrorEvent,
     PipelineStageEvent,

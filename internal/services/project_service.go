@@ -331,6 +331,28 @@ func (s *ProjectService) GetProjectMeta(ctx context.Context) (domain.ProjectMeta
 	return withStore(s, func(st *store.Store) (domain.ProjectMeta, error) { return st.GetMeta(ctx) })
 }
 
+// OpenProjectInfo identifies the open project.
+type OpenProjectInfo struct {
+	Path  string `json:"path"`
+	Title string `json:"title"`
+}
+
+// GetOpenProject returns the open project, or nil when none is open. Unlike
+// GetProjectMeta it is not an error to call it without a project, so the
+// frontend can restore its state after a WebView reload.
+func (s *ProjectService) GetOpenProject(ctx context.Context) (*OpenProjectInfo, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.st == nil {
+		return nil, nil //nolint:nilnil // nil means "no project open", by contract
+	}
+	meta, err := s.st.GetMeta(ctx)
+	if err != nil {
+		return nil, toAppError(err)
+	}
+	return &OpenProjectInfo{Path: s.st.Path(), Title: meta.Title}, nil
+}
+
 // UpdateProjectMeta replaces the editable project metadata.
 func (s *ProjectService) UpdateProjectMeta(ctx context.Context, in domain.ProjectMeta) (domain.ProjectMeta, error) {
 	var path string

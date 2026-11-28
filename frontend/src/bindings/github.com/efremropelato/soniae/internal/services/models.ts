@@ -39,6 +39,14 @@ export interface MenuEvent {
 }
 
 /**
+ * OpenProjectInfo identifies the open project.
+ */
+export interface OpenProjectInfo {
+    "path": string;
+    "title": string;
+}
+
+/**
  * PingResult is the answer of PingService.Ping.
  */
 export interface PingResult {

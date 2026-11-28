@@ -76,6 +76,15 @@ export function DeleteNode(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * GetOpenProject returns the open project, or nil when none is open. Unlike
+ * GetProjectMeta it is not an error to call it without a project, so the
+ * frontend can restore its state after a WebView reload.
+ */
+export function GetOpenProject(): $CancellablePromise<$models.OpenProjectInfo | null> {
+    return $Call.ByID(4016191675);
+}
+
+/**
  * GetProjectMeta returns the project metadata.
  */
 export function GetProjectMeta(): $CancellablePromise<domain$0.ProjectMeta> {
