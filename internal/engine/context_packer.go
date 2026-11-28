@@ -9,28 +9,66 @@ import (
 	"github.com/efremropelato/soniae/internal/domain"
 )
 
-// Token estimation (ADR 0009): about one token every 3.5 characters (runes),
-// plus a 10% safety margin. No tokenizer is linked: the estimate is
-// deliberately pessimistic so the provider never rejects the prompt for
-// being too long.
+// Token estimation (ADR 0009): characters (runes) per token depend on the
+// model family, plus a 10% safety margin. No tokenizer is linked: the
+// estimate is deliberately pessimistic so the provider never rejects the
+// prompt for being too long. Italian prose measured on Ollama (4998
+// characters, prompt_tokens including the chat template): qwen3:0.6b 1505,
+// phi4-mini 1360, gemma3:1b 1284; a denser text reached 1625 on qwen3 (3.08
+// characters per token), which the 3.0 default plus margin still covers.
 const (
-	charsPerTokenX10 = 35 // 3.5 characters per token, scaled by 10
-	marginPercent    = 10
+	defaultCharsPerTokenX10 = 30 // 3.0 characters per token, scaled by 10
+	marginPercent           = 10
 	// messageOverheadTokens is the framing cost of one chat message.
 	messageOverheadTokens = 8
 	// DefaultContextWindow is assumed when the profile does not set one.
 	DefaultContextWindow = 8192
 )
 
-// EstimateTokens returns the estimated token count of s: ceil(runes / 3.5 *
-// 1.1). The empty string costs 0.
-func EstimateTokens(s string) int {
+// familyRatios maps a substring of the lowercase model name to its characters
+// per token (scaled by 10). The first match wins, so more specific names go
+// first; a model that matches nothing uses defaultCharsPerTokenX10.
+var familyRatios = []struct {
+	match string
+	x10   int
+}{
+	{"gemma", 33},
+	{"qwen", 30},
+	{"llama", 30},
+	{"mistral", 30},
+	{"mixtral", 30},
+	{"deepseek", 30},
+	{"phi", 30},
+	{"gemini", 35},
+	{"claude", 35},
+	{"gpt", 35},
+}
+
+// charsPerTokenX10 returns the characters per token (times 10) assumed for
+// the model, deduced from its name.
+func charsPerTokenX10(model string) int {
+	m := strings.ToLower(model)
+	for _, f := range familyRatios {
+		if strings.Contains(m, f.match) {
+			return f.x10
+		}
+	}
+	return defaultCharsPerTokenX10
+}
+
+// EstimateTokens returns the estimated token count of s for an unknown
+// model: ceil(runes / 3.0 * 1.1). The empty string costs 0.
+func EstimateTokens(s string) int { return EstimateTokensFor("", s) }
+
+// EstimateTokensFor is EstimateTokens with the characters-per-token ratio of
+// the family of model (see familyRatios).
+func EstimateTokensFor(model, s string) int {
 	n := utf8.RuneCountInString(s)
 	if n == 0 {
 		return 0
 	}
 	num := n * 10 * (100 + marginPercent)
-	den := charsPerTokenX10 * 100
+	den := charsPerTokenX10(model) * 100
 	return (num + den - 1) / den
 }
 
@@ -119,10 +157,10 @@ func Pack(sc domain.SceneContext, p domain.RoleProfile) (Prompt, PackReport, err
 		rep.ContextWindow = DefaultContextWindow
 	}
 	if p.SystemPrompt != "" {
-		rep.CustomSystemTokens = EstimateTokens(p.SystemPrompt) + messageOverheadTokens
+		rep.CustomSystemTokens = EstimateTokensFor(p.Model, p.SystemPrompt) + messageOverheadTokens
 	}
 	rep.BudgetTokens = rep.ContextWindow - rep.MaxOutputTokens - rep.CustomSystemTokens
-	rep.SystemTokens = EstimateTokens(system) + messageOverheadTokens
+	rep.SystemTokens = EstimateTokensFor(p.Model, system) + messageOverheadTokens
 
 	st := newPackState(sc, beat)
 	for {
@@ -130,7 +168,7 @@ func Pack(sc domain.SceneContext, p domain.RoleProfile) (Prompt, PackReport, err
 		if err != nil {
 			return Prompt{}, PackReport{}, err
 		}
-		rep.UserTokens = EstimateTokens(user) + messageOverheadTokens
+		rep.UserTokens = EstimateTokensFor(p.Model, user) + messageOverheadTokens
 		if rep.SystemTokens+rep.UserTokens <= rep.BudgetTokens {
 			rep.PromptTokens = rep.CustomSystemTokens + rep.SystemTokens + rep.UserTokens
 			rep.ParagraphsIncluded = len(st.paras)

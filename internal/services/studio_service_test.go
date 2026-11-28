@@ -391,6 +391,26 @@ func TestStudioPipelineEndToEnd(t *testing.T) {
 	}
 }
 
+func TestAcceptMergeRefusesDraftEditedDuringJob(t *testing.T) {
+	ctx := context.Background()
+	srv := newStreamServer(t, "Testo AI.")
+	env := newStudioEnv(t, srv)
+	env.saveDraft(t, env.scene.ID, "Testo umano.")
+	id := env.run(t)
+	env.em.waitTerminal(t, id)
+	j := env.job(t, id)
+	if j.SnapshotRevisionID == "" {
+		t.Fatalf("job = %+v", j)
+	}
+	env.saveDraft(t, env.scene.ID, "Scritto durante il job.")
+	_, err := env.studio.AcceptMerge(ctx, env.scene.ID, j.SnapshotRevisionID, "fusione")
+	wantCode(t, err, CodeStaleBase)
+	after, _ := env.project.GetScene(ctx, env.scene.ID)
+	if after.Draft.ContentMD != "Scritto durante il job." {
+		t.Errorf("draft overwritten: %q", after.Draft.ContentMD)
+	}
+}
+
 func TestStudioMissingBeatFails(t *testing.T) {
 	srv := newStreamServer(t, "x")
 	env := newStudioEnv(t, srv)

@@ -176,8 +176,10 @@ func (s *Store) RecordUsage(ctx context.Context, u domain.UsageRecord) error {
 }
 
 // AcceptMerge applies the author's merged text (ADR 0007) in one
-// transaction: the base must still be the active revision, otherwise
-// domain.ErrStaleBase and nothing changes. The merged text becomes a new
+// transaction: the base must still be the active revision and the draft must
+// still equal its content (an empty draft when there is no base), otherwise
+// domain.ErrStaleBase and nothing changes: text the author typed after the
+// snapshot is never overwritten silently. The merged text becomes a new
 // active human revision (none when it equals the active one) and the draft
 // and the FTS row follow.
 func (s *Store) AcceptMerge(ctx context.Context, sceneID, baseRevisionID, mergedMD string) (domain.Revision, domain.Draft, error) {
@@ -197,6 +199,11 @@ func (s *Store) AcceptMerge(ctx context.Context, sceneID, baseRevisionID, merged
 		}
 		var err error
 		reused := false
+		curDraft, err := loadDraft(ctx, tx, sceneID)
+		if err != nil {
+			return err
+		}
+		baseContent := ""
 		if active.Valid {
 			cur, err := loadRevision(ctx, tx, active.String)
 			if err != nil {
@@ -205,9 +212,14 @@ func (s *Store) AcceptMerge(ctx context.Context, sceneID, baseRevisionID, merged
 			if cur.SceneID != sceneID {
 				return fmt.Errorf("active revision %s belongs to another scene", cur.ID)
 			}
+			baseContent = cur.ContentMD
 			if cur.ContentMD == mergedMD {
 				rev, reused = cur, true
 			}
+		}
+		if curDraft.ContentMD != baseContent {
+			return fmt.Errorf("%w: the draft of scene %s changed after the snapshot; recompute the diff on the current draft",
+				domain.ErrStaleBase, sceneID)
 		}
 		if !reused {
 			if rev, err = s.insertRevision(ctx, tx, sceneID, domain.AuthorHuman, "", mergedMD, true); err != nil {

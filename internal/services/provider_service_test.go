@@ -535,3 +535,33 @@ func TestConfigWarnings(t *testing.T) {
 		t.Errorf("clean config must give an empty, non-nil list: %#v", w)
 	}
 }
+
+// SetAPIKey drops the cached driver (which holds the old key), even when the
+// keyring write fails.
+func TestSetAPIKeyEvictsCachedDriver(t *testing.T) {
+	ctx := context.Background()
+	cfg, _ := appconfig.NewConfigStore(t.TempDir())
+	builds := 0
+	reg := NewRegistry(cfg, unavailableSecrets{},
+		llm.WithFactory(domain.ProviderOpenAICompatible, func(c domain.ProviderConfig, key string) (llm.Provider, error) {
+			builds++
+			return llm.NewOpenAI(c.BaseURL, key), nil
+		}))
+	svc := NewProviderService(cfg, unavailableSecrets{}, reg)
+	p, err := svc.SaveProvider(ctx, domain.ProviderConfig{Name: "x", Kind: domain.ProviderOpenAICompatible, BaseURL: "http://localhost:1/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := reg.ForProvider(p.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if builds != 1 {
+		t.Fatalf("builds = %d, want 1", builds)
+	}
+	wantCode(t, svc.SetAPIKey(ctx, p.ID, testSecret), CodeKeyringUnavailable)
+	if _, err := reg.ForProvider(p.ID); err != nil || builds != 2 {
+		t.Errorf("after SetAPIKey: builds = %d, err %v (driver not evicted)", builds, err)
+	}
+}

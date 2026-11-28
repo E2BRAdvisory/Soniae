@@ -15,7 +15,30 @@ import (
 //go:embed prompts/*.tmpl
 var promptFS embed.FS
 
-var promptTemplates = template.Must(template.ParseFS(promptFS, "prompts/*.tmpl"))
+var promptTemplates = template.Must(template.New("prompts").Funcs(template.FuncMap{
+	"esc":  escapeData,
+	"attr": escapeAttr,
+}).ParseFS(promptFS, "prompts/*.tmpl"))
+
+// tagLike matches what could close any tag ("</") or open one of the data
+// tags of the user prompt.
+var tagLike = regexp.MustCompile(`<(/|(?:riassunto|scheda|scena_precedente|testo_attuale|beat)\b)`)
+
+// escapeData neutralizes, in manuscript text placed inside a data tag, every
+// sequence that could close or forge a tag: "</" becomes "<\/" and "<scheda"
+// becomes "<\scheda" (same for the other data tags). The system prompt tells
+// the model that the backslash is only an escape.
+func escapeData(s string) string { return tagLike.ReplaceAllString(s, "<\\$1") }
+
+// attrEscaper makes a value safe inside a double-quoted tag attribute.
+var attrEscaper = strings.NewReplacer(
+	"\"", "'", "\r\n", " ", "\n", " ", "\r", " ", "<", "(", ">", ")",
+)
+
+// escapeAttr flattens a value (a title, a name) so it cannot leave its
+// double-quoted attribute: quotes become apostrophes, line breaks spaces and
+// angle brackets parentheses.
+func escapeAttr(s string) string { return attrEscaper.Replace(strings.TrimSpace(s)) }
 
 // blankRuns matches three or more consecutive newlines.
 var blankRuns = regexp.MustCompile("\n{3,}")

@@ -173,7 +173,9 @@ export function SaveBibleEntry($in: domain$0.BibleEntryInput): $CancellablePromi
  * It stays allowed while a pipeline job runs on the scene: the human text must
  * never be lost. The job works on the snapshot it took at the start, the
  * frontend locks the editor during a job, and AcceptMerge rejects with
- * stale_base a merge whose base is no longer the active revision.
+ * stale_base a merge whose base is no longer the active revision or whose
+ * draft no longer equals that base: text typed after the snapshot is never
+ * overwritten, the frontend must recompute the diff on the current draft.
  */
 export function SaveDraft($in: domain$0.SaveDraftInput): $CancellablePromise<domain$0.Draft> {
     return $Call.ByID(3332200910, $in);

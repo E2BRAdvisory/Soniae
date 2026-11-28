@@ -358,7 +358,9 @@ func (s *ProjectService) GetScene(ctx context.Context, id string) (domain.Scene,
 // It stays allowed while a pipeline job runs on the scene: the human text must
 // never be lost. The job works on the snapshot it took at the start, the
 // frontend locks the editor during a job, and AcceptMerge rejects with
-// stale_base a merge whose base is no longer the active revision.
+// stale_base a merge whose base is no longer the active revision or whose
+// draft no longer equals that base: text typed after the snapshot is never
+// overwritten, the frontend must recompute the diff on the current draft.
 func (s *ProjectService) SaveDraft(ctx context.Context, in domain.SaveDraftInput) (domain.Draft, error) {
 	return withStore(s, func(st *store.Store) (domain.Draft, error) { return st.SaveDraft(ctx, in) })
 }

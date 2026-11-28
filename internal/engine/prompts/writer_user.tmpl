@@ -1,45 +1,47 @@
 {{- if .Summaries}}
 ## Riassunti dei capitoli precedenti
 {{range .Summaries}}
-### {{.Title}}
-
-{{.Summary}}
+<riassunto capitolo="{{attr .Title}}">
+{{esc .Summary}}
+</riassunto>
 {{end}}
 {{- end}}
 {{- if .Bible}}
 ## Schede della Story Bible collegate alla scena
 {{range .Bible}}
-### {{.Name}} ({{.Category}})
+<scheda nome="{{attr .Name}}" categoria="{{attr .Category}}">
 {{- if .Summary}}
-
-{{.Summary}}
+{{esc .Summary}}
 {{- end}}
 {{- if .Details}}
 
-Dettagli: {{.Details}}
+Dettagli: {{esc .Details}}
 {{- end}}
+</scheda>
 {{end}}
 {{- end}}
 {{- if .PrevParagraphs}}
-## Fine della scena precedente{{if .PrevTitle}} («{{.PrevTitle}}»){{end}}
+## Fine della scena precedente
 
+<scena_precedente{{if .PrevTitle}} titolo="{{attr .PrevTitle}}"{{end}}>
 {{range $i, $p := .PrevParagraphs}}{{if $i}}
 
-{{end}}{{$p}}{{end}}
+{{end}}{{esc $p}}{{end}}
+</scena_precedente>
 {{end}}
 {{- if .Current}}
 ## Testo attuale della scena
 
 Usa il testo seguente come punto di partenza: sviluppalo, correggilo e completalo seguendo il beat, e restituisci la versione completa della scena.
 
-{{.Current}}
+<testo_attuale>
+{{esc .Current}}
+</testo_attuale>
 {{end}}
 ## Beat della scena
-{{- if .SceneTitle}}
 
-Titolo della scena: {{.SceneTitle}}
-{{- end}}
-
-{{.Beat}}
+<beat{{if .SceneTitle}} titolo_scena="{{attr .SceneTitle}}"{{end}}>
+{{esc .Beat}}
+</beat>
 
 Scrivi ora la scena.

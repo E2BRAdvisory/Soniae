@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"iter"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,11 +43,18 @@ type fakeSource struct {
 	log   *callLog
 	sc    domain.SceneContext
 	err   error
-	block bool // wait for ctx cancellation, like a stuck database
+	loads atomic.Int32
+	// onLoad runs on every load, before the context is returned.
+	onLoad func(n int)
+	block  bool // wait for ctx cancellation, like a stuck database
 }
 
 func (f *fakeSource) LoadSceneContext(ctx context.Context, _ string) (domain.SceneContext, error) {
 	f.log.add("load")
+	n := int(f.loads.Add(1))
+	if f.onLoad != nil {
+		f.onLoad(n)
+	}
 	if f.block {
 		<-ctx.Done()
 		return domain.SceneContext{}, ctx.Err()
@@ -62,6 +71,11 @@ type createdRev struct {
 
 type fakeSink struct {
 	log *callLog
+	// src, when set, makes the snapshot carry the source's current draft,
+	// like the store does.
+	src *fakeSource
+	// onSnapshot runs before the snapshot is taken (e.g. to edit the draft).
+	onSnapshot func()
 
 	mu        sync.Mutex
 	snapshots int
@@ -73,10 +87,17 @@ type fakeSink struct {
 
 func (f *fakeSink) SnapshotScene(context.Context, string) (domain.Revision, error) {
 	f.log.add("snapshot")
+	if f.onSnapshot != nil {
+		f.onSnapshot()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.snapshots++
-	return domain.Revision{ID: "snap-1", AuthorType: domain.AuthorHuman}, nil
+	rev := domain.Revision{ID: "snap-1", AuthorType: domain.AuthorHuman}
+	if f.src != nil {
+		rev.ContentMD = f.src.sc.Draft.ContentMD
+	}
+	return rev, nil
 }
 
 func (f *fakeSink) CreateRevision(ctx context.Context, scene string, a domain.AuthorType, model, content string, active bool) (domain.Revision, error) {
@@ -249,7 +270,7 @@ func newRig(t *testing.T, steps []step, opts ...Option) *rig {
 	log := &callLog{}
 	r := &rig{log: log, clk: newFakeClock()}
 	r.src = &fakeSource{log: log, sc: baseContext()}
-	r.sink = &fakeSink{log: log}
+	r.sink = &fakeSink{log: log, src: r.src}
 	r.prov = &fakeProvider{log: log, steps: steps, started: make(chan struct{})}
 	r.res = &fakeResolver{log: log, prov: r.prov, profile: domain.RoleProfile{
 		Role: domain.RoleWriter, Model: "model-w", Temperature: 0.75, MaxOutputTokens: 1000,
@@ -446,7 +467,7 @@ func TestWriterEstimatesUsageWhenProviderReportsNone(t *testing.T) {
 	r.finish(t, r.start(t, "s2"))
 	r.eng.Wait()
 	u := r.sink.usage[0]
-	if u.TokensOut != 110 || u.TokensIn <= 0 {
+	if u.TokensOut != 129 || u.TokensIn <= 0 {
 		t.Fatalf("usage %+v", u)
 	}
 }
@@ -879,4 +900,46 @@ func TestPanicBecomesAFailedJob(t *testing.T) {
 		t.Fatal("the scene stayed busy after a panic")
 	}
 	e.Wait()
+}
+
+func TestWriterDraftChangedBeforeSnapshotIsRepacked(t *testing.T) {
+	r := newRig(t, textChunks("ok"))
+	r.src.sc.Draft.ContentMD = "old text"
+	changed := false
+	r.sink.onSnapshot = func() {
+		if !changed {
+			changed = true
+			r.src.sc.Draft.ContentMD = "new text typed meanwhile"
+		}
+	}
+	info := r.finish(t, r.start(t, "s2"))
+	r.eng.Wait()
+	if info.Status != domain.JobCompleted {
+		t.Fatalf("info: %+v", info)
+	}
+	if r.src.loads.Load() != 2 {
+		t.Fatalf("loads = %d, want 2", r.src.loads.Load())
+	}
+	req := r.prov.reqs[len(r.prov.reqs)-1]
+	if len(req.Messages) < 2 || !strings.Contains(req.Messages[len(req.Messages)-1].Content, "new text typed meanwhile") ||
+		strings.Contains(req.Messages[len(req.Messages)-1].Content, "old text") {
+		t.Fatalf("the prompt does not carry the snapshotted text: %+v", req.Messages)
+	}
+}
+
+func TestWriterDraftKeepsChangingFailsWithConflict(t *testing.T) {
+	r := newRig(t, textChunks("never"))
+	// The author keeps typing: every load and every snapshot sees a new draft.
+	r.src.sc.Draft.ContentMD = "v0"
+	r.src.onLoad = func(n int) { r.src.sc.Draft.ContentMD = fmt.Sprintf("load%d", n) }
+	r.sink.onSnapshot = func() { r.src.sc.Draft.ContentMD += "+snap" }
+	info := r.finish(t, r.start(t, "s2"))
+	r.eng.Wait()
+	_, errs, _ := r.lst.snapshot()
+	if info.Status != domain.JobFailed || len(errs) != 1 || !errors.Is(errs[0], domain.ErrDraftConflict) {
+		t.Fatalf("info %+v errs %v", info, errs)
+	}
+	if r.prov.callCount() != 0 || len(r.sink.revisions) != 0 {
+		t.Fatalf("provider calls %d revisions %d", r.prov.callCount(), len(r.sink.revisions))
+	}
 }

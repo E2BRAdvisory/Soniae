@@ -144,3 +144,37 @@ func TestApplyProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistryEvict(t *testing.T) {
+	builds := 0
+	cfg := testConfig()
+	r := NewRegistry(cfg, fakeKeys{keys: map[string]string{"local": "k1"}},
+		WithFactory(domain.ProviderOpenAICompatible, func(c domain.ProviderConfig, key string) (Provider, error) {
+			builds++
+			return NewOpenAI(c.BaseURL, key), nil
+		}))
+	for i := 0; i < 2; i++ {
+		if _, err := r.ForProvider("local"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if builds != 1 {
+		t.Fatalf("builds = %d, want 1 (cached)", builds)
+	}
+	r.Evict("local")
+	r.Evict("unknown") // no-op
+	if _, err := r.ForProvider("local"); err != nil || builds != 2 {
+		t.Fatalf("after Evict: builds = %d, err %v", builds, err)
+	}
+	// A provider that disappeared from the config loses its cached driver.
+	delete(cfg.providers, "local")
+	if _, err := r.ForProvider("local"); !errors.Is(err, ErrProviderNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+	r.mu.Lock()
+	_, cached := r.drivers["local"]
+	r.mu.Unlock()
+	if cached {
+		t.Error("driver of a removed provider still cached")
+	}
+}

@@ -305,6 +305,37 @@ func TestAcceptMerge(t *testing.T) {
 	})
 }
 
+func TestAcceptMergeDraftChangedAfterSnapshot(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	_, _, sc := mustScene(t, s, "S")
+	setDraft(t, s, sc.ID, "human text")
+	base, err := s.SnapshotScene(ctx, sc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	typed := setDraft(t, s, sc.ID, "human text plus late edit")
+	_, _, err = s.AcceptMerge(ctx, sc.ID, base.ID, "merged")
+	if !errors.Is(err, domain.ErrStaleBase) {
+		t.Fatalf("err = %v, want ErrStaleBase", err)
+	}
+	got, _ := s.GetScene(ctx, sc.ID)
+	if got.Draft.ContentMD != "human text plus late edit" || got.Draft.DraftVersion != typed.DraftVersion ||
+		*got.Node.ActiveRevisionID != base.ID {
+		t.Errorf("state changed: %+v", got)
+	}
+	if n := count(t, s, "SELECT COUNT(*) FROM scene_revisions WHERE scene_id = ?", sc.ID); n != 1 {
+		t.Errorf("revisions = %d, want 1", n)
+	}
+
+	// No active revision but a non-empty draft: also refused.
+	_, _, sc2 := mustScene(t, s, "S2")
+	setDraft(t, s, sc2.ID, "typed text")
+	if _, _, err := s.AcceptMerge(ctx, sc2.ID, "", "x"); !errors.Is(err, domain.ErrStaleBase) {
+		t.Errorf("no base, non-empty draft: %v, want ErrStaleBase", err)
+	}
+}
+
 func TestAcceptMergeNoActiveRevision(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)

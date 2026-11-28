@@ -281,6 +281,22 @@ func (e *Engine) runWriter(ctx context.Context, j *job) error {
 	if err != nil {
 		return fmt.Errorf("assembling: snapshot scene: %w", err)
 	}
+	// The prompt and the diff base must describe the same text. If the
+	// author saved between the load and the snapshot, reload and repack once;
+	// if the draft moves again, give up before calling the model.
+	if snap.ContentMD != sc.Draft.ContentMD {
+		sc, err = e.src.LoadSceneContext(ctx, sceneID)
+		if err != nil {
+			return fmt.Errorf("assembling: reload scene context: %w", err)
+		}
+		if snap.ContentMD != sc.Draft.ContentMD {
+			return fmt.Errorf("assembling: %w: the draft changed while the job was starting", domain.ErrDraftConflict)
+		}
+		prompt, report, err = Pack(sc, profile)
+		if err != nil {
+			return fmt.Errorf("assembling: %w", err)
+		}
+	}
 	j.update(func(i *domain.JobInfo) {
 		i.SnapshotRevisionID = snap.ID
 		i.Model = profile.Model
@@ -321,7 +337,7 @@ func (e *Engine) runWriter(ctx context.Context, j *job) error {
 
 	usage := domain.UsageRecord{
 		JobID: info.JobID, SceneID: sceneID, Role: domain.RoleWriter, Model: profile.Model,
-		TokensIn: report.PromptTokens, TokensOut: EstimateTokens(text), TTFTMs: res.ttft.Milliseconds(),
+		TokensIn: report.PromptTokens, TokensOut: EstimateTokensFor(profile.Model, text), TTFTMs: res.ttft.Milliseconds(),
 	}
 	if u := res.usage; u != nil {
 		usage.TokensIn, usage.TokensOut, usage.TokensCached = u.InputTokens, u.OutputTokens, u.CachedTokens

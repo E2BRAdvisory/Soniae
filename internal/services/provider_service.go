@@ -206,6 +206,7 @@ func (s *ProviderService) DeleteProvider(_ context.Context, id string) error {
 	if err != nil {
 		return toAppError(err)
 	}
+	s.registry.Evict(id)
 	// The provider is already gone: an unavailable keyring must not turn
 	// the deletion into a failure, but the leftover is worth a log line.
 	if err := s.secrets.Delete(id); err != nil && !errors.Is(err, keyring.ErrNotFound) {
@@ -229,6 +230,8 @@ func (s *ProviderService) SetAPIKey(_ context.Context, providerID, key string) e
 	} else {
 		err = s.secrets.Set(providerID, key)
 	}
+	// Drop the cached driver even when the keyring failed: it may hold the old key.
+	s.registry.Evict(providerID)
 	return toAppError(err)
 }
 

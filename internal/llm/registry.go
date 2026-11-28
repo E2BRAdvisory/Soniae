@@ -81,6 +81,7 @@ func NewRegistry(cfg ConfigSource, keys KeySource, opts ...RegistryOption) *Regi
 func (r *Registry) ForProvider(id string) (Provider, error) {
 	cfg, ok := r.cfg.Provider(id)
 	if !ok {
+		r.Evict(id) // a deleted provider must not keep its driver (and key) cached
 		return nil, fmt.Errorf("%w: %q", ErrProviderNotFound, id)
 	}
 	f, ok := r.factories[cfg.Kind]
@@ -107,6 +108,14 @@ func (r *Registry) ForProvider(id string) (Provider, error) {
 	}
 	r.drivers[id] = cachedDriver{fingerprint: fp, provider: p}
 	return p, nil
+}
+
+// Evict drops the cached driver of a provider, and with it the API key it
+// holds. Call it when a provider is deleted or its key changes.
+func (r *Registry) Evict(providerID string) {
+	r.mu.Lock()
+	delete(r.drivers, providerID)
+	r.mu.Unlock()
 }
 
 // Resolve returns the driver and profile of a role.

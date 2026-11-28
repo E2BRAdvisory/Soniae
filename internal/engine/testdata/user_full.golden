@@ -1,57 +1,61 @@
 ## Riassunti dei capitoli precedenti
 
-### Capitolo 1
-
+<riassunto capitolo="Capitolo 1">
 Anna lascia il villaggio.
+</riassunto>
 
-### Capitolo 2
-
+<riassunto capitolo="Capitolo 2">
 Il viaggio nel bosco.
+</riassunto>
 
 ## Schede della Story Bible collegate alla scena
 
-### Anna (personaggio)
-
+<scheda nome="Anna" categoria="personaggio">
 La protagonista.
 
 Dettagli: {"eta":30,"occhi":"verdi"}
+</scheda>
 
-### La torre (luogo)
-
+<scheda nome="La torre" categoria="luogo">
 Alta e storta.
+</scheda>
 
-### Il patto (lore)
-
+<scheda nome="Il patto" categoria="lore">
 Antico accordo.
+</scheda>
 
-### Anno 1 (cronologia)
-
+<scheda nome="Anno 1" categoria="cronologia">
 L'inizio.
+</scheda>
 
-### Anno 2 (cronologia)
-
+<scheda nome="Anno 2" categoria="cronologia">
 La crescita.
+</scheda>
 
-## Fine della scena precedente («La partenza»)
+## Fine della scena precedente
 
+<scena_precedente titolo="La partenza">
 Paragraph number 4 of the previous scene, with some words in it.
 
 Paragraph number 5 of the previous scene, with some words in it.
 
 Paragraph number 6 of the previous scene, with some words in it.
+</scena_precedente>
 
 ## Testo attuale della scena
 
 Usa il testo seguente come punto di partenza: sviluppalo, correggilo e completalo seguendo il beat, e restituisci la versione completa della scena.
 
+<testo_attuale>
 Anna guardò la torre.
 
 Poi entrò.
+</testo_attuale>
 
 ## Beat della scena
 
-Titolo della scena: Il ritorno
-
+<beat titolo_scena="Il ritorno">
 Anna torna alla torre.
+</beat>
 
 Scrivi ora la scena.
