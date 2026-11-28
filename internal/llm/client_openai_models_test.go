@@ -196,7 +196,7 @@ func TestGenerateJSONSchemaMode(t *testing.T) {
 	}
 	rf := js.bodies[0]["response_format"].(map[string]any)
 	sch := rf["json_schema"].(map[string]any)
-	if rf["type"] != "json_schema" || sch["name"] != "review" || sch["strict"] != true || sch["schema"] == nil || js.bodies[0]["stream"] != false {
+	if rf["type"] != "json_schema" || sch["name"] != "review" || sch["strict"] != true || sch["schema"] == nil || js.bodies[0]["stream"] != true {
 		t.Errorf("request = %v", js.bodies[0])
 	}
 }

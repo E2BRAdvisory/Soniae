@@ -95,7 +95,7 @@ func parseErrorField(raw json.RawMessage) (msg, code string, ok bool) {
 // classify maps an HTTP status (0 for in-stream errors), message and error
 // code to a typed error.
 func classify(status int, msg, code, key string, retryAfter time.Duration) *APIError {
-	e := &APIError{Status: status, Message: sanitize(msg, key)}
+	e := &APIError{Status: status, Message: sanitize(msg, key), Code: sanitize(code, key)}
 	lc := strings.ToLower(code)
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden || strings.Contains(lc, "auth") || strings.Contains(lc, "invalid_api_key"):

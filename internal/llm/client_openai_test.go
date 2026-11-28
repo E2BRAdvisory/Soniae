@@ -129,7 +129,7 @@ func TestStreamNoAuthHeaderWithoutKey(t *testing.T) {
 	var has bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, has = r.Header["Authorization"]
-		serveSSE("data: [DONE]\n\n")(w, r)
+		serveSSE(contentEvent("ok")+"data: [DONE]\n\n")(w, r)
 	}))
 	defer srv.Close()
 	c, closeIdle := newTestClient(srv, "")

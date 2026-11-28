@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -188,11 +189,94 @@ func TestKeyringUnavailable(t *testing.T) {
 		t.Fatalf("ListProviders = %+v, %v", list, err)
 	}
 	wantCode(t, svc.SetAPIKey(ctx, p.ID, testSecret), CodeKeyringUnavailable)
-	_, err = svc.TestConnection(ctx, p.ID, "m")
-	wantCode(t, err, CodeKeyringUnavailable)
+	// Unreachable endpoint: the keyring state alone must not block the call.
+	ct, err := svc.TestConnection(ctx, p.ID, "m")
+	if err != nil || ct.OK || ct.Error == "" {
+		t.Fatalf("TestConnection = %+v, %v", ct, err)
+	}
 	// Deleting the provider still works.
 	if err := svc.DeleteProvider(ctx, p.ID); err != nil {
 		t.Errorf("DeleteProvider: %v", err)
+	}
+}
+
+func newUnavailableService(t *testing.T, baseURL string) (*ProviderService, domain.ProviderConfig) {
+	t.Helper()
+	cfg, _ := appconfig.NewConfigStore(t.TempDir())
+	svc := NewProviderService(cfg, unavailableSecrets{}, NewRegistry(cfg, unavailableSecrets{}))
+	p, err := svc.SaveProvider(context.Background(), domain.ProviderConfig{Name: "x", Kind: domain.ProviderOpenAICompatible, BaseURL: baseURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, p
+}
+
+// A keyless local provider keeps working while the keyring is down.
+func TestKeyringUnavailableKeylessProviderWorks(t *testing.T) {
+	ctx := context.Background()
+	srv := newFakeLLM(t)
+	svc, p := newUnavailableService(t, srv.baseURL())
+	models, err := svc.DiscoverModels(ctx, p.ID)
+	if err != nil || len(models) != 2 {
+		t.Fatalf("DiscoverModels = %+v, %v", models, err)
+	}
+	ct, err := svc.TestConnection(ctx, p.ID, "")
+	if err != nil || !ct.OK {
+		t.Fatalf("TestConnection = %+v, %v", ct, err)
+	}
+	if _, err := svc.registry.ForProvider(p.ID); err != nil {
+		t.Errorf("registry.ForProvider: %v", err)
+	}
+}
+
+// A server that wants a key, with the keyring down, reports the keyring.
+func TestKeyringUnavailableAuthFailure(t *testing.T) {
+	ctx := context.Background()
+	srv := newFakeLLM(t)
+	srv.wantKey = testSecret
+	svc, p := newUnavailableService(t, srv.baseURL())
+	_, err := svc.DiscoverModels(ctx, p.ID)
+	wantCode(t, err, CodeKeyringUnavailable)
+	ct, err := svc.TestConnection(ctx, p.ID, "model-a")
+	if err != nil || ct.OK || !strings.Contains(ct.Error, "portachiavi") {
+		t.Fatalf("TestConnection = %+v, %v", ct, err)
+	}
+	ct, err = svc.TestConnection(ctx, p.ID, "")
+	if err != nil || ct.OK || !strings.Contains(ct.Error, "portachiavi") {
+		t.Fatalf("TestConnection (no model) = %+v, %v", ct, err)
+	}
+}
+
+// SetRoleMatrix racing DeleteProvider must end in ok or a typed error,
+// never internal.
+func TestSetRoleMatrixDeleteProviderRace(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	for i := 0; i < 40; i++ {
+		p := f.addProvider(t, "http://localhost:1/v1")
+		m := domain.DefaultRoleMatrix()
+		m.Writer.ProviderID, m.Writer.Model = p.ID, "m"
+		var wg sync.WaitGroup
+		var setErr error
+		wg.Add(2)
+		go func() { defer wg.Done(); _, setErr = f.svc.SetRoleMatrix(ctx, m) }()
+		go func() { defer wg.Done(); _ = f.svc.DeleteProvider(ctx, p.ID) }()
+		wg.Wait()
+		if setErr != nil {
+			var ae *AppError
+			if !errors.As(setErr, &ae) || (ae.Code != CodeNotFound && ae.Code != CodeInvalidInput) {
+				t.Fatalf("SetRoleMatrix raced with DeleteProvider: %v", setErr)
+			}
+		}
+		// Final state is consistent: no role points at a missing provider.
+		got, _ := f.svc.GetRoleMatrix(ctx)
+		for _, rp := range []domain.RoleProfile{got.Writer, got.Reviewer, got.Summarizer} {
+			if rp.ProviderID != "" {
+				if _, ok := f.cfg.Provider(rp.ProviderID); !ok {
+					t.Fatalf("role points at a deleted provider %s", rp.ProviderID)
+				}
+			}
+		}
 	}
 }
 

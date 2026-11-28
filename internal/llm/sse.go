@@ -12,6 +12,9 @@ import (
 // maxSSELine bounds a single SSE line so a hostile server cannot exhaust memory.
 const maxSSELine = 16 << 20
 
+// maxSSEEvent bounds the cumulative data of one event (many data lines).
+const maxSSEEvent = 4 << 20
+
 // SSEEvent is one dispatched server-sent event.
 type SSEEvent struct {
 	Event string
@@ -58,6 +61,7 @@ func (s *sseReader) Next(ctx context.Context) (SSEEvent, error) {
 	var ev SSEEvent
 	var data []string
 	have := false
+	size := 0
 	finish := func() SSEEvent {
 		ev.Data = strings.Join(data, "\n")
 		return ev
@@ -89,6 +93,10 @@ func (s *sseReader) Next(ctx context.Context) (SSEEvent, error) {
 			ev.Event = value
 			have = true
 		case "data":
+			size += len(value) + 1
+			if size > maxSSEEvent {
+				return SSEEvent{}, &APIError{Kind: ErrUnavailable, Message: "stream event exceeds the size limit"}
+			}
 			data = append(data, value)
 			have = true
 		case "id":

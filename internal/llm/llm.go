@@ -33,8 +33,10 @@ type Request struct {
 	Model       string
 	Messages    []Message
 	Temperature float64
-	TopP        *float64
-	MaxTokens   int
+	// OmitTemperature leaves temperature out of the request (connection pings).
+	OmitTemperature bool
+	TopP            *float64
+	MaxTokens       int
 	// ReasoningEffort is "", "low", "medium" or "high".
 	ReasoningEffort string
 	Stop            []string
@@ -89,6 +91,7 @@ var (
 	ErrBadRequest        = errors.New("bad request")
 	ErrUnavailable       = errors.New("provider unavailable")
 	ErrInvalidJSON       = errors.New("provider returned invalid JSON")
+	ErrEmptyResponse     = errors.New("provider returned an empty response")
 	ErrRoleNotConfigured = errors.New("role not configured")
 	ErrProviderNotFound  = errors.New("provider not found")
 	ErrUnsupportedKind   = errors.New("provider kind not supported yet")
@@ -103,6 +106,8 @@ type APIError struct {
 	Kind    error
 	Status  int
 	Message string
+	// Code is the sanitized provider error code or type, when there is one.
+	Code string
 	// RetryAfter is set for ErrRateLimited when the server said so.
 	RetryAfter time.Duration
 }

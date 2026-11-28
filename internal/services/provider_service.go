@@ -53,13 +53,17 @@ func NewProviderService(cfg *appconfig.ConfigStore, secrets keyring.Secrets, reg
 	return s
 }
 
-// registryKeys adapts keyring.Secrets to llm.KeySource: an absent key is
-// reported with the llm sentinel, which the registry treats as an empty key.
+// registryKeys adapts keyring.Secrets to llm.KeySource: an absent (or
+// unreadable) key is reported with the llm sentinel, which the registry treats
+// as an empty key.
 type registryKeys struct{ secrets keyring.Secrets }
 
 func (k registryKeys) Get(providerID string) (string, error) {
 	v, err := k.secrets.Get(providerID)
-	if errors.Is(err, keyring.ErrNotFound) {
+	// An unavailable keyring means "no key": local providers do not need one.
+	// There is no plaintext fallback. If the endpoint then rejects the
+	// request, the service reports keyring_unavailable (see mapProviderError).
+	if errors.Is(err, keyring.ErrNotFound) || errors.Is(err, keyring.ErrUnavailable) {
 		return "", llm.ErrKeyNotFound
 	}
 	return v, err
@@ -84,6 +88,27 @@ func providerNotFound(id string) error {
 func (s *ProviderService) hasKey(id string) bool {
 	_, err := s.secrets.Get(id)
 	return err == nil
+}
+
+// keyringDown reports whether the keyring is currently unavailable.
+func (s *ProviderService) keyringDown(providerID string) bool {
+	_, err := s.secrets.Get(providerID)
+	return errors.Is(err, keyring.ErrUnavailable)
+}
+
+// keyringUnavailableMessage is the user-facing text (Italian) used in
+// ConnectionTest.Error when a failed request was sent without a key only
+// because the keyring could not be read.
+const keyringUnavailableMessage = "Il portachiavi di sistema non è disponibile: non si può leggere la chiave API del provider."
+
+// mapProviderError converts a driver error. An authentication failure that
+// happened while the keyring was unavailable is reported as
+// keyring_unavailable, because the request went out without the key.
+func (s *ProviderService) mapProviderError(providerID string, err error) error {
+	if errors.Is(err, llm.ErrAuth) && s.keyringDown(providerID) {
+		return toAppError(keyring.ErrUnavailable)
+	}
+	return toAppError(err)
 }
 
 func (s *ProviderService) toConfig(e appconfig.ProviderEntry) domain.ProviderConfig {
@@ -217,7 +242,7 @@ func (s *ProviderService) DiscoverModels(ctx context.Context, providerID string)
 	defer cancel()
 	models, err := drv.Models(ctx)
 	if err != nil {
-		return nil, toAppError(err)
+		return nil, s.mapProviderError(providerID, err)
 	}
 	return models, nil
 }
@@ -241,7 +266,11 @@ func (s *ProviderService) TestConnection(ctx context.Context, providerID, model 
 	if model == "" {
 		models, err := drv.Models(ctx)
 		if err != nil {
-			return domain.ConnectionTest{Error: toAppError(err).Error()}, nil
+			msg := s.mapProviderError(providerID, err).Error()
+			if errors.Is(err, llm.ErrAuth) && s.keyringDown(providerID) {
+				msg = keyringUnavailableMessage
+			}
+			return domain.ConnectionTest{Error: msg}, nil
 		}
 		if len(models) == 0 {
 			return domain.ConnectionTest{}, invalid("no model available: specify one")
@@ -251,6 +280,10 @@ func (s *ProviderService) TestConnection(ctx context.Context, providerID, model 
 	ct, err := drv.Ping(ctx, model)
 	if err != nil {
 		return domain.ConnectionTest{}, toAppError(err)
+	}
+	// Ping reports provider failures as text, prefixed with the error kind.
+	if !ct.OK && strings.HasPrefix(ct.Error, llm.ErrAuth.Error()) && s.keyringDown(providerID) {
+		ct.Error = keyringUnavailableMessage
 	}
 	return ct, nil
 }
@@ -275,40 +308,50 @@ func (s *ProviderService) GetRoleMatrix(_ context.Context) (domain.RoleMatrix, e
 // their slot (Writer slot is always RoleWriter, and so on).
 func (s *ProviderService) SetRoleMatrix(_ context.Context, m domain.RoleMatrix) (domain.RoleMatrix, error) {
 	m.Writer.Role, m.Reviewer.Role, m.Summarizer.Role = domain.RoleWriter, domain.RoleReviewer, domain.RoleSummarizer
-	cfg := s.cfg.Get()
-	known := make(map[string]struct{}, len(cfg.Providers))
-	for _, p := range cfg.Providers {
-		known[p.ID] = struct{}{}
-	}
-	for _, p := range []domain.RoleProfile{m.Writer, m.Reviewer, m.Summarizer} {
-		if p.ProviderID != "" {
-			if _, ok := known[p.ProviderID]; !ok {
-				return domain.RoleMatrix{}, providerNotFound(p.ProviderID)
-			}
-			if strings.TrimSpace(p.Model) == "" {
-				return domain.RoleMatrix{}, invalid("%s profile: a model is required when a provider is set", p.Role)
-			}
-		}
-		switch {
-		case p.Temperature < 0 || p.Temperature > 2:
-			return domain.RoleMatrix{}, invalid("%s profile: temperature must be between 0 and 2", p.Role)
-		case p.TopP != nil && (*p.TopP < 0 || *p.TopP > 1):
-			return domain.RoleMatrix{}, invalid("%s profile: topP must be between 0 and 1", p.Role)
-		case p.MaxOutputTokens <= 0:
-			return domain.RoleMatrix{}, invalid("%s profile: maxOutputTokens must be positive", p.Role)
-		case p.ContextWindow < 0:
-			return domain.RoleMatrix{}, invalid("%s profile: contextWindow must not be negative", p.Role)
-		case p.ReasoningBudget < 0:
-			return domain.RoleMatrix{}, invalid("%s profile: reasoningBudget must not be negative", p.Role)
-		}
-	}
 	if err := s.cfg.Update(func(c *appconfig.Config) error {
+		// Validated under the store lock: a concurrent DeleteProvider
+		// cannot invalidate the check before the matrix is stored.
+		if err := validateRoleMatrix(m, c.Providers); err != nil {
+			return err
+		}
 		c.RoleMatrix = m
 		return nil
 	}); err != nil {
 		return domain.RoleMatrix{}, toAppError(err)
 	}
 	return s.cfg.RoleMatrix(), nil
+}
+
+// validateRoleMatrix checks the matrix against the given providers. Errors
+// wrap domain sentinels so toAppError maps them.
+func validateRoleMatrix(m domain.RoleMatrix, providers []appconfig.ProviderEntry) error {
+	known := make(map[string]struct{}, len(providers))
+	for _, p := range providers {
+		known[p.ID] = struct{}{}
+	}
+	for _, p := range []domain.RoleProfile{m.Writer, m.Reviewer, m.Summarizer} {
+		if p.ProviderID != "" {
+			if _, ok := known[p.ProviderID]; !ok {
+				return fmt.Errorf("%w: provider %s", domain.ErrNotFound, p.ProviderID)
+			}
+			if strings.TrimSpace(p.Model) == "" {
+				return fmt.Errorf("%w: %s profile: a model is required when a provider is set", domain.ErrInvalidInput, p.Role)
+			}
+		}
+		switch {
+		case p.Temperature < 0 || p.Temperature > 2:
+			return fmt.Errorf("%w: %s profile: temperature must be between 0 and 2", domain.ErrInvalidInput, p.Role)
+		case p.TopP != nil && (*p.TopP < 0 || *p.TopP > 1):
+			return fmt.Errorf("%w: %s profile: topP must be between 0 and 1", domain.ErrInvalidInput, p.Role)
+		case p.MaxOutputTokens <= 0:
+			return fmt.Errorf("%w: %s profile: maxOutputTokens must be positive", domain.ErrInvalidInput, p.Role)
+		case p.ContextWindow < 0:
+			return fmt.Errorf("%w: %s profile: contextWindow must not be negative", domain.ErrInvalidInput, p.Role)
+		case p.ReasoningBudget < 0:
+			return fmt.Errorf("%w: %s profile: reasoningBudget must not be negative", domain.ErrInvalidInput, p.Role)
+		}
+	}
+	return nil
 }
 
 // GetConfigWarnings returns user-facing warnings about the configuration

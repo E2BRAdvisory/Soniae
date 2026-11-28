@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -30,12 +33,44 @@ const (
 	enrichConcurrency            = 4
 )
 
-var defaultHTTPClient = sync.OnceValue(func() *http.Client {
+// maxRedirects bounds the redirects followed for one request.
+const maxRedirects = 3
+
+var errRedirectRefused = errors.New("redirect refused")
+
+// checkRedirect follows only redirects that stay on the origin (scheme, host,
+// port) of the original request, so a hostile or misconfigured server cannot
+// bounce the API key or the manuscript to another endpoint.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) > maxRedirects || req.URL.User != nil || !sameOrigin(via[0].URL, req.URL) {
+		return errRedirectRefused
+	}
+	return nil
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			return "443"
+		}
+		return "80"
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
+}
+
+func newDefaultHTTPClient(headerTimeout time.Duration) *http.Client {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DialContext = (&net.Dialer{Timeout: defaultDialTimeout, KeepAlive: 30 * time.Second}).DialContext
 	t.TLSHandshakeTimeout = defaultTLSHandshakeTimeout
-	t.ResponseHeaderTimeout = defaultResponseHeaderTimeout
-	return &http.Client{Transport: t}
+	t.ResponseHeaderTimeout = headerTimeout
+	return &http.Client{Transport: t, CheckRedirect: checkRedirect}
+}
+
+var defaultHTTPClient = sync.OnceValue(func() *http.Client {
+	return newDefaultHTTPClient(defaultResponseHeaderTimeout)
 })
 
 // OpenAI is the driver for OpenAI-compatible endpoints (OpenAI, Ollama,
@@ -45,6 +80,10 @@ type OpenAI struct {
 	key           string
 	hc            *http.Client
 	enrichTimeout time.Duration
+	headerTimeout time.Duration
+
+	adaptMu sync.Mutex
+	adapt   map[string]adaptation // per model, see open
 }
 
 // OpenAIOption customizes an OpenAI driver.
@@ -61,6 +100,14 @@ func WithEnrichTimeout(d time.Duration) OpenAIOption {
 	return func(c *OpenAI) { c.enrichTimeout = d }
 }
 
+// WithResponseHeaderTimeout sets how long the default HTTP client waits for
+// the response headers. With streaming the headers arrive with the first
+// byte, so this bounds the time to first byte (for example a model loading).
+// It does not apply to an injected HTTP client.
+func WithResponseHeaderTimeout(d time.Duration) OpenAIOption {
+	return func(c *OpenAI) { c.headerTimeout = d }
+}
+
 // NewOpenAI builds a driver for baseURL (for example
 // "http://localhost:11434/v1"). An empty apiKey sends no Authorization header.
 func NewOpenAI(baseURL, apiKey string, opts ...OpenAIOption) *OpenAI {
@@ -72,8 +119,16 @@ func NewOpenAI(baseURL, apiKey string, opts ...OpenAIOption) *OpenAI {
 	for _, o := range opts {
 		o(c)
 	}
-	if c.hc == nil {
+	switch {
+	case c.hc == nil && c.headerTimeout > 0 && c.headerTimeout != defaultResponseHeaderTimeout:
+		c.hc = newDefaultHTTPClient(c.headerTimeout)
+	case c.hc == nil:
 		c.hc = defaultHTTPClient()
+	case c.hc.CheckRedirect == nil:
+		// Copy so the caller's client is left untouched.
+		cp := *c.hc
+		cp.CheckRedirect = checkRedirect
+		c.hc = &cp
 	}
 	return c
 }
@@ -113,7 +168,9 @@ type oaStreamChunk struct {
 type oaCompletion struct {
 	Choices []struct {
 		Message struct {
-			Content string `json:"content"`
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string `json:"reasoning"`
 		} `json:"message"`
 	} `json:"choices"`
 	Usage *oaUsage        `json:"usage"`
@@ -122,21 +179,73 @@ type oaCompletion struct {
 
 // ---- HTTP plumbing ----
 
-func (c *OpenAI) chatBody(req Request, stream bool) map[string]any {
-	m := map[string]any{
-		"model":       req.Model,
-		"messages":    req.Messages,
-		"temperature": req.Temperature,
-		"stream":      stream,
+// adaptation records the parameter substitutions a model asked for.
+type adaptation struct {
+	maxCompletionTokens bool // send max_completion_tokens instead of max_tokens
+	noTemperature       bool // leave temperature out
+}
+
+func (c *OpenAI) adaptationFor(model string) adaptation {
+	c.adaptMu.Lock()
+	defer c.adaptMu.Unlock()
+	return c.adapt[model]
+}
+
+func (c *OpenAI) adaptModel(model string, f func(*adaptation)) {
+	c.adaptMu.Lock()
+	defer c.adaptMu.Unlock()
+	if c.adapt == nil {
+		c.adapt = map[string]adaptation{}
 	}
-	if stream {
-		m["stream_options"] = map[string]any{"include_usage": true}
+	a := c.adapt[model]
+	f(&a)
+	c.adapt[model] = a
+}
+
+// rejectsParam reports whether err is a 400/422 saying that param (or one of
+// the extra hints) is not supported by the model.
+func rejectsParam(err error, param string, hints ...string) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) || (ae.Status != http.StatusBadRequest && ae.Status != http.StatusUnprocessableEntity) {
+		return false
+	}
+	text := strings.ToLower(ae.Message + " " + ae.Code)
+	for _, h := range hints {
+		if strings.Contains(text, h) {
+			return true
+		}
+	}
+	if !strings.Contains(text, param) {
+		return false
+	}
+	for _, k := range []string{"unsupported", "not supported", "does not support", "deprecated"} {
+		if strings.Contains(text, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// chatBody builds a streaming chat request.
+func (c *OpenAI) chatBody(req Request, ad adaptation) map[string]any {
+	m := map[string]any{
+		"model":          req.Model,
+		"messages":       req.Messages,
+		"stream":         true,
+		"stream_options": map[string]any{"include_usage": true},
+	}
+	if !req.OmitTemperature && !ad.noTemperature {
+		m["temperature"] = req.Temperature
 	}
 	if req.TopP != nil {
 		m["top_p"] = *req.TopP
 	}
 	if req.MaxTokens > 0 {
-		m["max_tokens"] = req.MaxTokens
+		if ad.maxCompletionTokens {
+			m["max_completion_tokens"] = req.MaxTokens
+		} else {
+			m["max_tokens"] = req.MaxTokens
+		}
 	}
 	if req.ReasoningEffort != "" {
 		m["reasoning_effort"] = req.ReasoningEffort
@@ -145,6 +254,41 @@ func (c *OpenAI) chatBody(req Request, stream bool) map[string]any {
 		m["stop"] = req.Stop
 	}
 	return m
+}
+
+// open sends the streaming chat request. Newer OpenAI models reject max_tokens
+// (they want max_completion_tokens) or any temperature other than the default:
+// on such a 400 the request is repeated once per parameter with the
+// substitution, which is remembered per model so later calls skip the
+// round-trip.
+func (c *OpenAI) open(ctx context.Context, req Request, mutate func(map[string]any)) (*http.Response, error) {
+	var lastErr error
+	for range 3 {
+		ad := c.adaptationFor(req.Model)
+		body := c.chatBody(req, ad)
+		if mutate != nil {
+			mutate(body)
+		}
+		hreq, err := c.newRequest(ctx, http.MethodPost, c.base+"/chat/completions", body)
+		if err != nil {
+			return nil, err
+		}
+		hreq.Header.Set("Accept", "text/event-stream")
+		resp, err := c.do(hreq)
+		if err == nil {
+			return resp, nil
+		}
+		lastErr = err
+		switch {
+		case req.MaxTokens > 0 && !ad.maxCompletionTokens && rejectsParam(err, "max_tokens", "max_completion_tokens"):
+			c.adaptModel(req.Model, func(a *adaptation) { a.maxCompletionTokens = true })
+		case !req.OmitTemperature && !ad.noTemperature && rejectsParam(err, "temperature"):
+			c.adaptModel(req.Model, func(a *adaptation) { a.noTemperature = true })
+		default:
+			return nil, err
+		}
+	}
+	return nil, lastErr
 }
 
 func (c *OpenAI) newRequest(ctx context.Context, method, url string, body any) (*http.Request, error) {
@@ -189,6 +333,13 @@ func (c *OpenAI) transportErr(ctx context.Context, err error) error {
 	if cerr := ctx.Err(); cerr != nil {
 		return cerr
 	}
+	if errors.Is(err, errRedirectRefused) {
+		return &APIError{Kind: ErrUnavailable, Message: "the server redirected the request to another address (or too many times); the redirect was not followed"}
+	}
+	var ae *APIError
+	if errors.As(err, &ae) {
+		return ae
+	}
 	return &APIError{Kind: ErrUnavailable, Message: sanitize(err.Error(), c.key)}
 }
 
@@ -196,24 +347,48 @@ func (c *OpenAI) transportErr(ctx context.Context, err error) error {
 
 // Stream implements Provider. Reasoning comes from delta.reasoning_content,
 // delta.reasoning and inline <think> tags; usage (when sent) arrives in a final
-// chunk carrying the TTFT.
+// chunk carrying the TTFT. A 200 answer that is not an event stream is read as
+// a plain completion; an answer without any content is ErrEmptyResponse.
 func (c *OpenAI) Stream(ctx context.Context, req Request) iter.Seq2[Chunk, error] {
+	return c.stream(ctx, req, nil)
+}
+
+func isEventStream(contentType string) bool {
+	mt, _, err := mime.ParseMediaType(contentType)
+	return err == nil && mt == "text/event-stream"
+}
+
+// looksLikeJSONObject peeks at the first non-space byte without consuming it.
+func looksLikeJSONObject(br *bufio.Reader) bool {
+	for i := 0; ; i++ {
+		b, err := br.Peek(i + 1)
+		if err != nil {
+			return false
+		}
+		switch b[i] {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '{':
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+var errEmptyStream = &APIError{Kind: ErrEmptyResponse, Message: "the model returned no content"}
+
+func (c *OpenAI) stream(ctx context.Context, req Request, mutate func(map[string]any)) iter.Seq2[Chunk, error] {
 	return func(yield func(Chunk, error) bool) {
 		start := time.Now()
-		hreq, err := c.newRequest(ctx, http.MethodPost, c.base+"/chat/completions", c.chatBody(req, true))
-		if err != nil {
-			yield(Chunk{}, err)
-			return
-		}
-		hreq.Header.Set("Accept", "text/event-stream")
-		resp, err := c.do(hreq)
+		resp, err := c.open(ctx, req, mutate)
 		if err != nil {
 			yield(Chunk{}, err)
 			return
 		}
 		defer resp.Body.Close()
 
-		sr := newSSEReader(resp.Body)
+		br := bufio.NewReaderSize(resp.Body, 32<<10)
 		var (
 			tp    thinkParser
 			usage *Usage
@@ -230,6 +405,53 @@ func (c *OpenAI) Stream(ctx context.Context, req Request) iter.Seq2[Chunk, error
 			}
 			return yield(Chunk{Delta: text, ReasoningDelta: reasoning}, nil)
 		}
+		finish := func() {
+			if text, think := tp.flush(); !emit(text, think) {
+				return
+			}
+			if usage != nil {
+				usage.TTFT = ttft
+				yield(Chunk{Usage: usage}, nil)
+			}
+		}
+
+		if !isEventStream(resp.Header.Get("Content-Type")) && looksLikeJSONObject(br) {
+			var comp oaCompletion
+			if err := json.NewDecoder(io.LimitReader(br, maxJSONBody)).Decode(&comp); err != nil {
+				if cerr := ctx.Err(); cerr != nil {
+					yield(Chunk{}, cerr)
+					return
+				}
+				yield(Chunk{}, &APIError{Kind: ErrUnavailable, Message: "malformed completion"})
+				return
+			}
+			if msg, code, ok := parseErrorField(comp.Error); ok {
+				yield(Chunk{}, classify(0, msg, code, c.key, 0))
+				return
+			}
+			if comp.Usage != nil {
+				u := comp.Usage.toUsage()
+				usage = &u
+			}
+			got := false
+			for _, ch := range comp.Choices {
+				text, think := tp.feed(ch.Message.Content)
+				reasoning := ch.Message.ReasoningContent + ch.Message.Reasoning + think
+				got = got || ch.Message.Content != "" || reasoning != ""
+				if !emit(text, reasoning) {
+					return
+				}
+			}
+			if !got {
+				yield(Chunk{}, errEmptyStream)
+				return
+			}
+			finish()
+			return
+		}
+
+		sr := newSSEReader(br)
+		sawEvent := false
 	loop:
 		for {
 			ev, err := sr.Next(ctx)
@@ -257,6 +479,7 @@ func (c *OpenAI) Stream(ctx context.Context, req Request) iter.Seq2[Chunk, error
 				yield(Chunk{}, &APIError{Kind: ErrUnavailable, Message: "malformed stream event"})
 				return
 			}
+			sawEvent = true
 			if msg, code, ok := parseErrorField(pc.Error); ok {
 				yield(Chunk{}, classify(0, msg, code, c.key, 0))
 				return
@@ -273,13 +496,11 @@ func (c *OpenAI) Stream(ctx context.Context, req Request) iter.Seq2[Chunk, error
 				}
 			}
 		}
-		if text, think := tp.flush(); !emit(text, think) {
+		if !sawEvent {
+			yield(Chunk{}, &APIError{Kind: ErrEmptyResponse, Message: "the stream ended without any data"})
 			return
 		}
-		if usage != nil {
-			usage.TTFT = ttft
-			yield(Chunk{Usage: usage}, nil)
-		}
+		finish()
 	}
 }
 
@@ -294,6 +515,8 @@ func (c *OpenAI) Ping(ctx context.Context, model string) (domain.ConnectionTest,
 		Model:     model,
 		Messages:  []Message{{Role: RoleUser, Content: "Reply with one word."}},
 		MaxTokens: 8,
+		// Some models only accept the default temperature: a ping has no use for it.
+		OmitTemperature: true,
 	}
 	for ch, err := range c.Stream(ctx, req) {
 		if err != nil {
@@ -540,47 +763,47 @@ func isFormatRejection(err error) bool {
 	return strings.Contains(m, "response_format") || strings.Contains(m, "json_schema") || strings.Contains(m, "json schema")
 }
 
+// completeJSON streams the answer and accumulates the content; reasoning is
+// dropped. Streaming keeps cancellation immediate and limits the response
+// header timeout to the time to first byte.
 func (c *OpenAI) completeJSON(ctx context.Context, req Request, schema JSONSchema, mode jsonMode) (string, Usage, error) {
-	body := c.chatBody(req, false)
-	switch mode {
-	case jsonModeSchema:
-		body["response_format"] = map[string]any{
-			"type": "json_schema",
-			"json_schema": map[string]any{
-				"name":   schema.Name,
-				"schema": schema.Schema,
-				"strict": true,
-			},
+	mutate := func(body map[string]any) {
+		switch mode {
+		case jsonModeSchema:
+			body["response_format"] = map[string]any{
+				"type": "json_schema",
+				"json_schema": map[string]any{
+					"name":   schema.Name,
+					"schema": schema.Schema,
+					"strict": true,
+				},
+			}
+		default:
+			body["response_format"] = map[string]any{"type": "json_object"}
+			instr := Message{Role: RoleSystem, Content: "Reply with a single JSON object that conforms to this JSON Schema, with no text outside the JSON:\n" + string(schema.Schema)}
+			body["messages"] = append([]Message{instr}, req.Messages...)
 		}
-	default:
-		body["response_format"] = map[string]any{"type": "json_object"}
-		instr := Message{Role: RoleSystem, Content: "Reply with a single JSON object that conforms to this JSON Schema, with no text outside the JSON:\n" + string(schema.Schema)}
-		body["messages"] = append([]Message{instr}, req.Messages...)
 	}
-	hreq, err := c.newRequest(ctx, http.MethodPost, c.base+"/chat/completions", body)
-	if err != nil {
-		return "", Usage{}, err
+	var (
+		sb    strings.Builder
+		usage Usage
+	)
+	for ch, err := range c.stream(ctx, req, mutate) {
+		if err != nil {
+			if errors.Is(err, ErrEmptyResponse) {
+				return "", usage, nil // counts as invalid JSON: the caller retries
+			}
+			return "", Usage{}, err
+		}
+		sb.WriteString(ch.Delta)
+		if sb.Len() > maxJSONBody {
+			return "", Usage{}, &APIError{Kind: ErrInvalidJSON, Message: "the model output is too large"}
+		}
+		if ch.Usage != nil {
+			usage = *ch.Usage
+		}
 	}
-	resp, err := c.do(hreq)
-	if err != nil {
-		return "", Usage{}, err
-	}
-	defer resp.Body.Close()
-	var comp oaCompletion
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxJSONBody)).Decode(&comp); err != nil {
-		return "", Usage{}, &APIError{Kind: ErrUnavailable, Message: "malformed completion"}
-	}
-	if msg, code, ok := parseErrorField(comp.Error); ok {
-		return "", Usage{}, classify(0, msg, code, c.key, 0)
-	}
-	var usage Usage
-	if comp.Usage != nil {
-		usage = comp.Usage.toUsage()
-	}
-	if len(comp.Choices) == 0 {
-		return "", usage, nil
-	}
-	return comp.Choices[0].Message.Content, usage, nil
+	return sb.String(), usage, nil
 }
 
 // extractJSON cleans model output (think sections, code fences, surrounding
