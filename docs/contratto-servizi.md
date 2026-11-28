@@ -1,6 +1,6 @@
 # Contratto dei servizi Go per il frontend
 
-Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M1**. ProviderService e StudioService sono stub (vedi sotto).
+Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M2**: ProjectService (M1) e ProviderService (M2) sono reali, StudioService è ancora uno stub (vedi sotto).
 
 I binding sono generati con `task gen` in `frontend/src/bindings/github.com/efremropelato/soniae/internal/` e non si modificano a mano. Per i tipi e la loro documentazione la fonte è `domain/models.ts` e `services/models.ts` in quella cartella; i commenti vengono dal codice Go.
 
@@ -77,9 +77,9 @@ Gerarchia: atti alla radice, capitoli negli atti, scene nei capitoli. Il passagg
 
 `SearchHit`: `{ sceneId, title, snippet }`; nello `snippet` i termini trovati sono tra `«` e `»`.
 
-## ProviderService (stub fino a M2)
+## ProviderService
 
-Sorgente: `internal/services/provider_service.go`. Oggi è **in memoria**, con un provider di esempio «Ollama locale» e dati finti: niente viene scritto su disco o nel keyring, e a ogni avvio si riparte da zero. L'implementazione vera (configurazione in `config.json`, chiavi nel keyring) arriva in M2 secondo l'[ADR 0006](adr/0006-config-applicativa.md). La firma dovrebbe restare stabile.
+Sorgente: `internal/services/provider_service.go`. Configurazione dei provider e matrice dei ruoli in `config.json`, chiavi nel keyring del sistema ([ADR 0006](adr/0006-config-applicativa.md)). Non esiste più alcun provider di esempio: al primo avvio `ListProviders` restituisce un elenco vuoto.
 
 | Metodo | Parametri | Ritorno |
 | --- | --- | --- |
@@ -88,14 +88,24 @@ Sorgente: `internal/services/provider_service.go`. Oggi è **in memoria**, con u
 | `DeleteProvider` | `id: string` | `void` |
 | `SetAPIKey` | `providerID: string, key: string` | `void` |
 | `DiscoverModels` | `providerID: string` | `ModelInfo[] \| null` |
-| `TestConnection` | `providerID: string` | `ConnectionTest` |
+| `TestConnection` | `providerID: string, model: string` | `ConnectionTest` |
 | `GetRoleMatrix` | nessuno | `RoleMatrix` |
 | `SetRoleMatrix` | `m: RoleMatrix` | `RoleMatrix` |
+| `GetConfigWarnings` | nessuno | `string[] \| null` |
 
-- `SaveProvider`: `id` vuoto crea; `hasApiKey` in ingresso è ignorato. Nome, `baseUrl` e `kind` valido sono obbligatori.
-- `SetAPIKey`: una chiave vuota la rimuove. Nel tipo `ProviderConfig` c'è solo `hasApiKey`: la chiave non torna mai al frontend. Non va tenuta in uno store Zustand oltre l'invio.
-- `DiscoverModels` e `TestConnection` oggi restituiscono valori fissi (`TestConnection` risponde sempre `ok`).
-- `SetRoleMatrix` forza il campo `role` di ogni profilo al suo slot (`writer`, `reviewer`, `summarizer`).
+- `SaveProvider`: `id` vuoto crea (l'ID lo genera il backend), valorizzato aggiorna (`not_found` se non esiste). `hasApiKey` in ingresso è ignorato. Nome, `kind` valido e `baseUrl` sono obbligatori; `baseUrl` deve essere un URL assoluto `http` o `https` senza credenziali, query o frammento (la barra finale è tolta). Si possono salvare anche provider `anthropic` e `gemini`, ma finché i driver non esistono (M7) `DiscoverModels` e `TestConnection` rispondono `unsupported_kind`.
+- `SetAPIKey`: scrive la chiave nel keyring (spazi esterni tolti); una chiave vuota la rimuove. Provider inesistente: `not_found`. Keyring non disponibile: `keyring_unavailable`, senza alcun salvataggio in chiaro. Nel tipo `ProviderConfig` c'è solo `hasApiKey`: la chiave non torna mai al frontend e non va tenuta in uno store Zustand oltre l'invio.
+- `DeleteProvider`: rimuove il provider e la sua chiave; i ruoli che lo usavano restano senza provider né modello. Se il keyring non è disponibile l'eliminazione riesce lo stesso (la chiave rimasta è solo registrata nel log).
+- `DiscoverModels`: interroga l'endpoint (`/models`) con timeout di 20 s. `ModelInfo.contextWindow` è 0 quando la finestra non si può ricavare: l'autore la inserisce a mano ([ADR 0009](adr/0009-budget-token.md)).
+- `TestConnection(providerID, model)`: invia una richiesta minima e misura il tempo al primo token, con timeout di 60 s. Con `model` vuoto usa il modello del primo ruolo assegnato al provider, poi il primo modello scoperto. Un guasto del provider **non** è un errore della promise: arriva in `ConnectionTest.Error` (testo per l'utente) con `ok: false`. La promise è rifiutata solo per input non valido, provider inesistente, tipo non supportato o keyring inutilizzabile.
+- `SetRoleMatrix` forza il campo `role` di ogni profilo al suo slot (`writer`, `reviewer`, `summarizer`) e valida: provider esistente e modello non vuoto quando c'è un provider, `temperature` 0-2, `topP` 0-1, `maxOutputTokens` > 0, `contextWindow` e `reasoningBudget` non negativi, `reasoningEffort` valido. Altrimenti `invalid_input` (`not_found` per un provider sconosciuto).
+- `GetConfigWarnings`: avvisi in italiano sulla configurazione caricata all'avvio. Oggi solo uno: il file era danneggiato ed è stato reimpostato, con il nome del backup `config.json.bad-<timestamp>`. Va chiamato all'avvio e l'elenco mostrato una volta.
+
+### `RoleProfile.reasoningEffort`
+
+Campo del profilo di ogni ruolo ([ADR 0012](adr/0012-reasoning-e-adattamento-parametri.md)). Valori: `""`, `none`, `minimal`, `low`, `medium`, `high`. `""` significa «predefinito del provider» e non invia nulla; se è vuoto si usa `reasoningBudget` per ricavare l'effort.
+
+Suggerimento per la Model Matrix: un select con la voce «Predefinito del provider» (valore `""`) e gli altri cinque valori. Per i modelli locali con thinking (Ollama, LM Studio) consigliare `none`: senza, il ragionamento può consumare tutti i token e la generazione fallisce con `reasoning_exhausted`.
 
 ## StudioService (stub fino a M3)
 
@@ -132,6 +142,16 @@ I messaggi non contengono SQL né percorsi completi. Il messaggio di un errore `
 | `project_locked` | `OpenProject` su un file già aperto da un altro processo (lock esclusivo, ADR 0002). |
 | `newer_schema` | Il file è stato creato da una versione più recente di Soniae. |
 | `canceled` | Operazione annullata (contesto annullato o scaduto). Non è un errore da mostrare come guasto. |
+| `auth` | Il provider ha rifiutato la chiave API (401/403). Se il keyring non è disponibile e la richiesta è partita senza chiave, il codice è `keyring_unavailable`. |
+| `rate_limited` | Troppe richieste o quota esaurita (429). Se il provider indica l'attesa, `err.cause.retryAfterSeconds` è valorizzato (secondi); altrimenti manca. |
+| `context_length` | Il prompt supera la finestra di contesto del modello. |
+| `provider_bad_request` | Il provider ha rifiutato la richiesta (altri 4xx). Il messaggio include lo stato HTTP e il testo del provider, senza URL. |
+| `provider_unavailable` | Il provider non risponde o risponde con un errore del server (5xx). |
+| `invalid_json` | Il provider non ha restituito un JSON valido dove era richiesto (per esempio il report del Reviewer). |
+| `role_not_configured` | Il ruolo non ha provider o modello assegnato nella matrice. |
+| `unsupported_kind` | Provider `anthropic` o `gemini`: il driver non è ancora disponibile (M7). |
+| `keyring_unavailable` | Il keyring di sistema non è utilizzabile (su Linux serve un Secret Service come gnome-keyring o KWallet). Non c'è fallback in chiaro. |
+| `reasoning_exhausted` | Il modello ha speso tutti i token di output nel ragionamento senza produrre testo: alzare `maxOutputTokens` o impostare `reasoningEffort` a `none`. |
 | `internal` | Qualsiasi altro errore, registrato nei log lato Go. |
 
 ## Eventi push (TR-04)
@@ -188,4 +208,4 @@ Stato attuale: lo stub di StudioService emette solo `stage` (`assembling`, `writ
 
 ### Segreti
 
-Le chiavi API non passano mai da `ProjectService` né dal file `.soniae`. Solo `ProviderService.SetAPIKey` le riceve (e in M2 le scrive nel keyring). Non vanno registrate nei log, nello stato dell'app né negli eventi.
+Le chiavi API non passano mai da `ProjectService` né dal file `.soniae`. Solo `ProviderService.SetAPIKey` le riceve (e le scrive nel keyring di sistema). Non vanno registrate nei log, nello stato dell'app né negli eventi.
