@@ -138,7 +138,7 @@ tasks:
     desc: "Optional integration tests against a local Ollama (example: SONIAE_OLLAMA_MODEL=gemma3:1b-it-qat task test-ollama)"
     deps: [ensure-dist]
     cmds:
-      - go test -tags integration -count=1 -run Ollama -v ./internal/llm/
+      - go test -tags integration -count=1 -run Ollama -v ./internal/llm/ ./internal/services/
 
   test-fe:
     desc: Frontend tests (vitest)

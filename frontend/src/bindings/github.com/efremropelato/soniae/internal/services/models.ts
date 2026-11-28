@@ -6,6 +6,16 @@
 import * as domain$0 from "../domain/models.js";
 
 /**
+ * AcceptMergeResult is the outcome of AcceptMerge: the active human revision
+ * (new, or the existing one when the merged text equals it) and the draft
+ * that now holds the merged text.
+ */
+export interface AcceptMergeResult {
+    "revision": domain$0.Revision;
+    "draft": domain$0.Draft;
+}
+
+/**
  * PingResult is the answer of PingService.Ping.
  */
 export interface PingResult {

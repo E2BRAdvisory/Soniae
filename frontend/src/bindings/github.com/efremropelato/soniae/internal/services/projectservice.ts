@@ -68,7 +68,8 @@ export function DeleteBibleEntry(id: string): $CancellablePromise<void> {
 }
 
 /**
- * DeleteNode deletes a node and its subtree.
+ * DeleteNode deletes a node and its subtree. The pipeline jobs running on the
+ * scenes of the subtree are canceled first (waiting only briefly for them).
  */
 export function DeleteNode(id: string): $CancellablePromise<void> {
     return $Call.ByID(4217520457, id);
@@ -168,6 +169,11 @@ export function SaveBibleEntry($in: domain$0.BibleEntryInput): $CancellablePromi
 /**
  * SaveDraft stores the autosaved working copy of a scene, with optimistic
  * concurrency on ExpectedVersion.
+ * 
+ * It stays allowed while a pipeline job runs on the scene: the human text must
+ * never be lost. The job works on the snapshot it took at the start, the
+ * frontend locks the editor during a job, and AcceptMerge rejects with
+ * stale_base a merge whose base is no longer the active revision.
  */
 export function SaveDraft($in: domain$0.SaveDraftInput): $CancellablePromise<domain$0.Draft> {
     return $Call.ByID(3332200910, $in);

@@ -2,15 +2,16 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"sort"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/efremropelato/soniae/internal/domain"
+	"github.com/efremropelato/soniae/internal/engine"
+	"github.com/efremropelato/soniae/internal/store"
 )
 
 // Emitter delivers a push event to the frontend. In production it is
@@ -55,169 +56,274 @@ type wailsEmitter struct{ app *application.App }
 
 func (e wailsEmitter) Emit(name string, data any) { e.app.Event.Emit(name, data) }
 
-// Stub pipeline timing: chunk batches go out every 25 ms (NFR).
-const (
-	stubChunkInterval = 25 * time.Millisecond
-	stubStageDelay    = 40 * time.Millisecond
-)
+// AcceptMergeResult is the outcome of AcceptMerge: the active human revision
+// (new, or the existing one when the merged text equals it) and the draft
+// that now holds the merged text.
+type AcceptMergeResult struct {
+	Revision domain.Revision `json:"revision"`
+	Draft    domain.Draft    `json:"draft"`
+}
 
-// stubText is the fake Writer output, streamed in batches.
-var stubText = strings.Fields("L'alba si arrampicava sui tetti di Orvieto, " +
-	"e la nebbia, stanca di vegliare la valle, si ritirava lentamente tra i campi. " +
-	"Marta chiuse la porta senza voltarsi: aveva imparato che certi addii non vogliono testimoni.")
+// cancelWait bounds how long DeleteNode waits for the canceled jobs to end.
+const cancelWait = 2 * time.Second
 
-// StudioService runs the scene pipeline.
-//
-// M1.1: stub that emits realistic fake events and writes nothing. Jobs run
-// in cancellable goroutines registered in a sync.Map (TR-04).
+// StudioService runs the scene pipeline (M3: Writer mode) on the open
+// project. It keeps one engine.Engine per open project, created and torn down
+// by the lifecycle hooks ProjectService calls (see projectObserver). Jobs run
+// in cancellable goroutines (TR-04) and report through soniae:* events.
 type StudioService struct {
-	em Emitter
+	project *ProjectService
+	res     engine.Resolver
+	events  *eventQueue
 
-	jobs sync.Map // jobID -> *job
-	wg   sync.WaitGroup
-
-	chunkInterval time.Duration
-	stageDelay    time.Duration
+	mu  sync.Mutex
+	eng *engine.Engine
 }
 
-type job struct {
-	cancel context.CancelFunc
-	mu     sync.Mutex
-	info   domain.JobInfo
+// NewStudioService returns a StudioService bound to project. res turns a role
+// into a provider (the llm.Registry) and em receives the push events; em may
+// be nil (events are then dropped). Everything is injected at construction,
+// not through public setters, because public methods become TypeScript
+// bindings: use a LazyEmitter when the Wails app does not exist yet.
+func NewStudioService(project *ProjectService, res engine.Resolver, em Emitter) *StudioService {
+	s := &StudioService{project: project, res: res, events: newEventQueue(em)}
+	project.setObserver(s)
+	return s
 }
 
-func (j *job) setStage(stage PipelineStage) {
-	j.mu.Lock()
-	j.info.Stage = string(stage)
-	j.mu.Unlock()
+func (s *StudioService) engine() *engine.Engine {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.eng
 }
 
-func (j *job) snapshot() domain.JobInfo {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.info
-}
-
-// NewStudioService returns a StudioService. em may be nil (events are then
-// dropped). The emitter is injected at construction, not through a public
-// setter, because public methods become TypeScript bindings: use a
-// LazyEmitter when the Wails app does not exist yet.
-func NewStudioService(em Emitter) *StudioService {
-	return &StudioService{em: em, chunkInterval: stubChunkInterval, stageDelay: stubStageDelay}
-}
-
-func (s *StudioService) emit(name string, data any) {
-	if s.em != nil {
-		s.em.Emit(name, data)
+// projectOpened creates the engine of the project (projectObserver).
+func (s *StudioService) projectOpened(st *store.Store) {
+	e := engine.New(st, st, s.res, studioListener{q: s.events}, engine.WithErrorCoder(errorCode))
+	s.mu.Lock()
+	old := s.eng
+	s.eng = e
+	s.mu.Unlock()
+	if old != nil { // defensive: a project is always closed before the next opens
+		old.Shutdown()
 	}
 }
 
-// RunScenePipeline starts the pipeline for a scene and returns its job ID
-// at once. Progress arrives as soniae:* events.
+// projectClosing stops the jobs of the project and waits for them, so none
+// writes to a closed file (projectObserver). The jobs write to the store
+// directly, never through ProjectService, so waiting under its lock cannot
+// deadlock.
+func (s *StudioService) projectClosing() {
+	s.mu.Lock()
+	e := s.eng
+	s.eng = nil
+	s.mu.Unlock()
+	if e != nil {
+		e.CancelAll()
+		e.Wait()
+	}
+}
+
+// nodeDeleting cancels the jobs of the scenes in the subtree about to be
+// deleted and waits briefly for them to end (projectObserver).
+func (s *StudioService) nodeDeleting(ctx context.Context, st *store.Store, nodeID string) {
+	e := s.engine()
+	if e == nil {
+		return
+	}
+	running := map[string]string{} // sceneID -> jobID
+	for _, j := range e.Jobs() {
+		if j.Status == domain.JobRunning {
+			running[j.SceneID] = j.JobID
+		}
+	}
+	if len(running) == 0 {
+		return
+	}
+	tree, err := st.GetTree(ctx)
+	if err != nil {
+		return // DeleteNode reports the same failure
+	}
+	var jobIDs []string
+	var walk func(nodes []domain.TreeNode, inside bool)
+	walk = func(nodes []domain.TreeNode, inside bool) {
+		for _, n := range nodes {
+			in := inside || n.ID == nodeID
+			if id, ok := running[n.ID]; ok && in {
+				jobIDs = append(jobIDs, id)
+			}
+			walk(n.Children, in)
+		}
+	}
+	walk(tree, false)
+	for _, id := range jobIDs {
+		_ = e.Cancel(id)
+	}
+	deadline := time.Now().Add(cancelWait)
+	for _, id := range jobIDs {
+		for time.Now().Before(deadline) {
+			if info, ok := e.Job(id); !ok || info.Status != domain.JobRunning {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+}
+
+// withEngine runs fn with the engine of the open project, under the project
+// read lock: closing the project waits for fn.
+func withEngine[T any](s *StudioService, fn func(e *engine.Engine) (T, error)) (T, error) {
+	return withStore(s.project, func(*store.Store) (T, error) {
+		e := s.engine()
+		if e == nil {
+			var zero T
+			return zero, domain.ErrNoProjectOpen
+		}
+		return fn(e)
+	})
+}
+
+// RunScenePipeline starts the pipeline of a scene and returns its job ID at
+// once. Progress arrives as soniae:* events. Only domain.ModeWriter is
+// available in M3 (mode_not_available otherwise); a scene runs one job at a
+// time (scene_busy).
 func (s *StudioService) RunScenePipeline(_ context.Context, sceneID string, mode domain.PipelineMode) (string, error) {
-	if sceneID == "" || !mode.Valid() {
-		return "", toAppError(fmt.Errorf("%w: scene ID and a valid pipeline mode are required", domain.ErrInvalidInput))
-	}
-	// The job outlives the request context: it has its own, cancelled by
-	// CancelJob or ServiceShutdown.
-	jobCtx, cancel := context.WithCancel(context.Background())
-	j := &job{cancel: cancel, info: domain.JobInfo{
-		JobID: domain.NewID(), SceneID: sceneID, Mode: mode,
-		Stage: string(StageAssembling), StartedAt: time.Now().UTC(),
-	}}
-	s.jobs.Store(j.info.JobID, j)
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		defer cancel()
-		s.runStub(jobCtx, j)
-	}()
-	return j.info.JobID, nil
+	return withEngine(s, func(e *engine.Engine) (string, error) { return e.Start(sceneID, mode) })
 }
 
 // CancelJob asks a running job to stop. The job ends with a
-// soniae:pipeline:error event with code "canceled".
+// soniae:pipeline:error event with code "canceled" and no revision is saved.
+// A job that already ended is a no-op; an unknown one is not_found.
 func (s *StudioService) CancelJob(_ context.Context, jobID string) error {
-	v, ok := s.jobs.Load(jobID)
-	if !ok {
-		return toAppError(fmt.Errorf("%w: job %s", domain.ErrNotFound, jobID))
-	}
-	v.(*job).cancel()
-	return nil
+	_, err := withEngine(s, func(e *engine.Engine) (struct{}, error) { return struct{}{}, e.Cancel(jobID) })
+	return err
 }
 
-// ListJobs returns the running jobs, oldest first.
+// ListJobs returns the running jobs and the last concluded ones of the open
+// project, newest first.
 func (s *StudioService) ListJobs(_ context.Context) ([]domain.JobInfo, error) {
-	out := []domain.JobInfo{}
-	s.jobs.Range(func(_, v any) bool {
-		out = append(out, v.(*job).snapshot())
-		return true
-	})
-	sort.Slice(out, func(a, b int) bool { return out[a].StartedAt.Before(out[b].StartedAt) })
-	return out, nil
+	return withEngine(s, func(e *engine.Engine) ([]domain.JobInfo, error) { return e.Jobs(), nil })
 }
 
-// ServiceShutdown cancels every job and waits for its goroutine.
-func (s *StudioService) ServiceShutdown() error {
-	s.jobs.Range(func(_, v any) bool {
-		v.(*job).cancel()
-		return true
+// GetJob returns the state of a job (not_found if unknown or forgotten).
+func (s *StudioService) GetJob(_ context.Context, jobID string) (domain.JobInfo, error) {
+	return withEngine(s, func(e *engine.Engine) (domain.JobInfo, error) {
+		info, ok := e.Job(jobID)
+		if !ok {
+			return domain.JobInfo{}, fmt.Errorf("%w: job %s", domain.ErrNotFound, jobID)
+		}
+		return info, nil
 	})
-	s.wg.Wait()
+}
+
+// AcceptMerge applies the author's merged text (ADR 0007). baseRevisionID
+// must still be the active revision of the scene, otherwise stale_base and
+// nothing changes. The merged text becomes the active human revision and the
+// draft.
+func (s *StudioService) AcceptMerge(ctx context.Context, sceneID, baseRevisionID, mergedMD string) (AcceptMergeResult, error) {
+	return withStore(s.project, func(st *store.Store) (AcceptMergeResult, error) {
+		rev, draft, err := st.AcceptMerge(ctx, sceneID, baseRevisionID, mergedMD)
+		return AcceptMergeResult{Revision: rev, Draft: draft}, err
+	})
+}
+
+// ServiceShutdown refuses new jobs, cancels the running ones and waits for
+// them, then flushes the pending events.
+func (s *StudioService) ServiceShutdown() error {
+	if e := s.engine(); e != nil {
+		e.Shutdown()
+	}
+	s.events.close()
 	return nil
 }
 
-// wait blocks until every job goroutine has returned (tests).
-func (s *StudioService) wait() { s.wg.Wait() }
+// studioListener translates the engine progress into the TR-04 events.
+type studioListener struct{ q *eventQueue }
 
-// sleep waits d or until ctx is cancelled; it reports whether d elapsed.
-func sleep(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
-	}
+func (l studioListener) Stage(jobID, sceneID string, stage engine.Stage, iteration int) {
+	l.q.push(EventPipelineStage, PipelineStageEvent{
+		JobID: jobID, SceneID: sceneID, Stage: PipelineStage(stage), Iteration: iteration,
+	})
 }
 
-func (s *StudioService) runStub(ctx context.Context, j *job) {
-	id, scene := j.info.JobID, j.info.SceneID
-	stage := func(st PipelineStage) {
-		j.setStage(st)
-		s.emit(EventPipelineStage, PipelineStageEvent{JobID: id, SceneID: scene, Stage: st})
-	}
-	cancelled := func() {
-		s.jobs.Delete(id)
-		s.emit(EventPipelineError, PipelineErrorEvent{
-			JobID: id, SceneID: scene, Code: string(CodeCanceled), Message: "pipeline cancelled",
-		})
-	}
+func (l studioListener) Chunk(jobID, sceneID, delta, reasoningDelta string) {
+	l.q.push(EventWriterChunk, WriterChunkEvent{
+		JobID: jobID, SceneID: sceneID, Delta: delta, ReasoningDelta: reasoningDelta,
+	})
+}
 
-	stage(StageAssembling)
-	if !sleep(ctx, s.stageDelay) {
-		cancelled()
+func (l studioListener) Error(jobID, sceneID string, err error) {
+	var ae *AppError
+	if !errors.As(toAppError(err), &ae) {
 		return
 	}
-	stage(StageWriting)
+	l.q.push(EventPipelineError, PipelineErrorEvent{JobID: jobID, SceneID: sceneID, Code: string(ae.Code), Message: ae.Message})
+}
 
-	const wordsPerChunk = 6
-	for i := 0; i < len(stubText); i += wordsPerChunk {
-		if !sleep(ctx, s.chunkInterval) {
-			cancelled()
-			return
-		}
-		end := min(i+wordsPerChunk, len(stubText))
-		delta := strings.Join(stubText[i:end], " ")
-		if end < len(stubText) {
-			delta += " "
-		}
-		s.emit(EventWriterChunk, WriterChunkEvent{JobID: id, SceneID: scene, Delta: delta})
+// eventQueue hands events to the Emitter from its own goroutine, in order,
+// so that a slow Emitter never blocks the engine. The queue is unbounded:
+// chunks are batched every 25 ms, so it stays tiny, and dropping one would
+// corrupt the streamed text. The goroutine runs only while events are
+// pending, and close drains the queue before returning.
+type eventQueue struct {
+	em Emitter
+
+	mu      sync.Mutex
+	pending []queuedEvent
+	running bool
+	closed  bool
+	idle    *sync.Cond
+}
+
+type queuedEvent struct {
+	name string
+	data any
+}
+
+func newEventQueue(em Emitter) *eventQueue {
+	q := &eventQueue{em: em}
+	q.idle = sync.NewCond(&q.mu)
+	return q
+}
+
+func (q *eventQueue) push(name string, data any) {
+	if q.em == nil {
+		return
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return
+	}
+	q.pending = append(q.pending, queuedEvent{name, data})
+	if !q.running {
+		q.running = true
+		go q.drain()
+	}
+}
 
-	// Deregister before the terminal event so that a listener reacting to
-	// "completed" never sees the job still listed.
-	s.jobs.Delete(id)
-	s.emit(EventPipelineStage, PipelineStageEvent{JobID: id, SceneID: scene, Stage: StageCompleted})
+func (q *eventQueue) drain() {
+	q.mu.Lock()
+	for len(q.pending) > 0 {
+		batch := q.pending
+		q.pending = nil
+		q.mu.Unlock()
+		for _, ev := range batch {
+			q.em.Emit(ev.name, ev.data)
+		}
+		q.mu.Lock()
+	}
+	q.running = false
+	q.idle.Broadcast()
+	q.mu.Unlock()
+}
+
+// close stops accepting events and waits until the queued ones are delivered.
+func (q *eventQueue) close() {
+	q.mu.Lock()
+	q.closed = true
+	for q.running {
+		q.idle.Wait()
+	}
+	q.mu.Unlock()
 }

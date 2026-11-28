@@ -17,6 +17,7 @@ export {
 } from "./models.js";
 
 export type {
+    AcceptMergeResult,
     PingResult,
     PipelineErrorEvent,
     PipelineStageEvent,

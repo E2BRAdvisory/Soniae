@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/efremropelato/soniae/internal/domain"
+	"github.com/efremropelato/soniae/internal/engine"
 	"github.com/efremropelato/soniae/internal/keyring"
 	"github.com/efremropelato/soniae/internal/llm"
 	"github.com/efremropelato/soniae/internal/store"
@@ -41,6 +42,14 @@ const (
 	CodeRoleNotConfigured   ErrorCode = "role_not_configured"
 	CodeUnsupportedKind     ErrorCode = "unsupported_kind"
 	CodeKeyringUnavailable  ErrorCode = "keyring_unavailable"
+
+	// Pipeline and merge errors (M3).
+	CodeSceneBusy        ErrorCode = "scene_busy"
+	CodeModeNotAvailable ErrorCode = "mode_not_available"
+	CodeContextOverflow  ErrorCode = "context_overflow"
+	CodeStaleBase        ErrorCode = "stale_base"
+	CodeEmptyResponse    ErrorCode = "empty_response"
+	CodeShuttingDown     ErrorCode = "shutting_down"
 )
 
 // AppError is the error type returned by the binding methods.
@@ -108,8 +117,20 @@ func toAppError(err error) error {
 		code = CodeRoleNotConfigured
 	case errors.Is(err, llm.ErrUnsupportedKind):
 		code = CodeUnsupportedKind
+	case errors.Is(err, llm.ErrEmptyResponse):
+		code = CodeEmptyResponse
 	case errors.Is(err, llm.ErrProviderNotFound):
 		code = CodeNotFound
+	case errors.Is(err, engine.ErrShutdown):
+		code = CodeShuttingDown
+	case errors.Is(err, domain.ErrSceneBusy):
+		code = CodeSceneBusy
+	case errors.Is(err, domain.ErrModeNotAvailable):
+		code = CodeModeNotAvailable
+	case errors.Is(err, domain.ErrContextOverflow):
+		code = CodeContextOverflow
+	case errors.Is(err, domain.ErrStaleBase):
+		code = CodeStaleBase
 	case errors.Is(err, domain.ErrNoProjectOpen):
 		code = CodeNoProjectOpen
 	case errors.Is(err, domain.ErrProjectLocked):
@@ -132,11 +153,33 @@ func toAppError(err error) error {
 		msg = internalMessage
 	case CodeCanceled:
 		msg = "operation canceled"
+	case CodeSceneBusy:
+		msg = "a pipeline is already running on this scene"
+	case CodeModeNotAvailable:
+		msg = "this pipeline mode is not available yet"
+	case CodeContextOverflow:
+		msg = "the prompt does not fit the model context window: raise the context window or trim the scene context"
+	case CodeStaleBase:
+		msg = "the active revision changed: review the diff again"
+	case CodeEmptyResponse:
+		msg = "the model returned an empty response"
+	case CodeShuttingDown:
+		msg = "the application is shutting down"
 	case CodeAuth, CodeRateLimited, CodeContextLength, CodeProviderBadRequest, CodeProviderUnavailable,
 		CodeInvalidJSON, CodeReasoningExhausted, CodeRoleNotConfigured, CodeUnsupportedKind, CodeKeyringUnavailable:
 		msg = providerMessage(code, err, apiErr)
 	}
 	return &AppError{Code: code, Message: msg, RetryAfterSeconds: retryAfter, err: err}
+}
+
+// errorCode returns the stable code of err ("" for nil). It is the coder the
+// pipeline engine uses to fill JobInfo.ErrorCode.
+func errorCode(err error) string {
+	var ae *AppError
+	if errors.As(toAppError(err), &ae) {
+		return string(ae.Code)
+	}
+	return ""
 }
 
 var urlRe = regexp.MustCompile(`https?://\S+`)

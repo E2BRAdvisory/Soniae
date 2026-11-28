@@ -28,8 +28,8 @@ func main() {
 	var mainWindow *application.WebviewWindow
 
 	// Shared, created once: the config store (config.json), the OS keyring
-	// and the LLM registry that resolves roles into drivers. StudioService
-	// receives the registry in M3.
+	// and the LLM registry that resolves roles into drivers, which
+	// StudioService uses to run the pipeline.
 	cfgDir, err := appconfig.DefaultDir()
 	if err != nil {
 		log.Fatal(err)
@@ -45,10 +45,10 @@ func main() {
 	// the studio service gets a lazy emitter that is pointed at the app
 	// right after.
 	emitter := services.NewLazyEmitter()
-	studio := services.NewStudioService(emitter)
 	// Same cycle for the native file dialogs of the project service.
 	dialogs := services.NewLazyDialogs()
 	project := services.NewProjectService(services.WithDialogs(dialogs))
+	studio := services.NewStudioService(project, registry, emitter)
 
 	app := application.New(application.Options{
 		Name:        "Soniae",

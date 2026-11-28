@@ -39,6 +39,34 @@ type ProjectService struct {
 
 	recents *appconfig.Recents
 	dialogs dialogs
+
+	// obs is told about the project lifecycle (set once by StudioService).
+	// Its hooks run under mu, so they must never call back into the service.
+	obs projectObserver
+}
+
+// projectObserver follows the open project. It is an unexported interface
+// with unexported methods on purpose: exported methods of a service become
+// TypeScript bindings. The hooks run while ProjectService holds its lock.
+type projectObserver interface {
+	// projectOpened is called after a project became the open one.
+	projectOpened(st *store.Store)
+	// projectClosing is called before the open project file is closed: the
+	// observer must stop everything that still writes to it.
+	projectClosing()
+	// nodeDeleting is called before a node (and its subtree) is deleted.
+	nodeDeleting(ctx context.Context, st *store.Store, nodeID string)
+}
+
+// setObserver registers the lifecycle observer; when a project is already
+// open the observer hears about it at once.
+func (s *ProjectService) setObserver(o projectObserver) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.obs = o
+	if o != nil && s.st != nil {
+		o.projectOpened(s.st)
+	}
 }
 
 // ProjectOption configures a ProjectService.
@@ -95,6 +123,10 @@ func (s *ProjectService) closeLocked() error {
 	}
 	st := s.st
 	s.st = nil
+	// No job may write to the file once it is closed.
+	if s.obs != nil {
+		s.obs.projectClosing()
+	}
 	if err := st.Close(); err != nil {
 		return fmt.Errorf("close project: %w", err)
 	}
@@ -177,6 +209,9 @@ func (s *ProjectService) swap(ctx context.Context, open func() (*store.Store, er
 		slog.Warn("closing previous project", "err", err)
 	}
 	s.st = st
+	if s.obs != nil {
+		s.obs.projectOpened(st)
+	}
 	if err := s.recents.Add(st.Path(), meta.Title, time.Now()); err != nil {
 		slog.Warn("recording recent project", "err", err)
 	}
@@ -299,9 +334,15 @@ func (s *ProjectService) MoveNode(ctx context.Context, in domain.MoveNodeInput) 
 	})
 }
 
-// DeleteNode deletes a node and its subtree.
+// DeleteNode deletes a node and its subtree. The pipeline jobs running on the
+// scenes of the subtree are canceled first (waiting only briefly for them).
 func (s *ProjectService) DeleteNode(ctx context.Context, id string) error {
-	return s.withStoreErr(func(st *store.Store) error { return st.DeleteNode(ctx, id) })
+	return s.withStoreErr(func(st *store.Store) error {
+		if s.obs != nil {
+			s.obs.nodeDeleting(ctx, st, id)
+		}
+		return st.DeleteNode(ctx, id)
+	})
 }
 
 // --- Scenes and revisions ----------------------------------------------------
@@ -313,6 +354,11 @@ func (s *ProjectService) GetScene(ctx context.Context, id string) (domain.Scene,
 
 // SaveDraft stores the autosaved working copy of a scene, with optimistic
 // concurrency on ExpectedVersion.
+//
+// It stays allowed while a pipeline job runs on the scene: the human text must
+// never be lost. The job works on the snapshot it took at the start, the
+// frontend locks the editor during a job, and AcceptMerge rejects with
+// stale_base a merge whose base is no longer the active revision.
 func (s *ProjectService) SaveDraft(ctx context.Context, in domain.SaveDraftInput) (domain.Draft, error) {
 	return withStore(s, func(st *store.Store) (domain.Draft, error) { return st.SaveDraft(ctx, in) })
 }
