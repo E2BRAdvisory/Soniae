@@ -1,0 +1,144 @@
+version: '3'
+
+vars:
+  APP_NAME: "soniae"
+  BIN_DIR: "bin"
+  PACKAGE_MANAGER: '{{.PACKAGE_MANAGER | default "yarn"}}'
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+  # Target OS for build/package/run. Defaults to the host OS, and is overridden
+  # by `wails3 build GOOS=...` (or the GOOS env var) for cross-compilation.
+  GOOS: '{{.GOOS | default OS}}'
+  BINDINGS_DIR: frontend/src/bindings
+  # Never "./...": frontend/node_modules can contain Go packages (e.g. flatted).
+  GO_PKGS: . ./internal/...
+
+includes:
+  common: ./build/Taskfile.yml
+  windows: ./build/windows/Taskfile.yml
+  darwin: ./build/darwin/Taskfile.yml
+  linux: ./build/linux/Taskfile.yml
+
+env:
+  # With -race the darwin linker warns about objects built for a newer macOS
+  # than the deployment target: harmless, silenced to keep the output readable.
+  CGO_LDFLAGS: '{{if eq OS "darwin"}}-Wl,-w{{end}}'
+
+tasks:
+  default:
+    cmds:
+      - task --list
+
+  # --- Application -----------------------------------------------------------
+
+  dev:
+    desc: Runs the application in development mode (hot reload)
+    cmds:
+      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
+
+  build:
+    desc: Builds the application for the host OS (bin/)
+    cmds:
+      - task: "{{.GOOS}}:build"
+
+  package:
+    desc: Packages a production build (.app on macOS, installer on Windows, AppImage/deb on Linux)
+    cmds:
+      - task: "{{.GOOS}}:package"
+
+  run:
+    desc: Runs the built application
+    cmds:
+      - task: "{{.GOOS}}:run"
+
+  # --- Code generation -------------------------------------------------------
+
+  gen:
+    desc: Regenerates the TypeScript bindings in frontend/src/bindings (never edit them by hand)
+    cmds:
+      - wails3 generate bindings -clean=true -ts -i -silent -d {{.BINDINGS_DIR}}
+
+  check-gen:
+    desc: Fails if the committed bindings differ from freshly generated ones
+    deps: [gen]
+    cmds:
+      - git diff --exit-code -- {{.BINDINGS_DIR}}
+      - cmd: |
+          untracked=$(git ls-files --others --exclude-standard -- {{.BINDINGS_DIR}})
+          if [ -n "$untracked" ]; then echo "untracked generated bindings:"; echo "$untracked"; exit 1; fi
+
+  # --- Quality ---------------------------------------------------------------
+
+  deps:fe:
+    desc: Installs the frontend dependencies (Yarn 4)
+    dir: frontend
+    sources: [package.json, yarn.lock, .yarnrc.yml]
+    generates: [node_modules/.yarn-state.yml]
+    cmds:
+      - yarn install --immutable
+
+  ensure-dist:
+    internal: true
+    # main.go embeds frontend/dist: vet, lint and test need it to exist even
+    # before the first frontend build.
+    status:
+      - test -f frontend/dist/index.html
+    cmds:
+      - mkdir -p frontend/dist
+      - echo '<!doctype html><title>Soniae</title>' > frontend/dist/index.html
+
+  vet:
+    desc: go vet on the whole module
+    deps: [ensure-dist]
+    cmds:
+      - go vet {{.GO_PKGS}}
+
+  test:
+    desc: Go tests with the race detector
+    deps: [ensure-dist]
+    cmds:
+      - go test -race -count=1 {{.GO_PKGS}}
+
+  test-fe:
+    desc: Frontend tests (vitest)
+    deps: [deps:fe]
+    dir: frontend
+    cmds:
+      - yarn test
+
+  typecheck:
+    desc: TypeScript type check
+    deps: [deps:fe]
+    dir: frontend
+    cmds:
+      - yarn typecheck
+
+  lint:
+    desc: golangci-lint, eslint and prettier --check
+    deps: [ensure-dist, deps:fe]
+    cmds:
+      - golangci-lint run {{.GO_PKGS}}
+      - yarn --cwd frontend lint
+      - yarn --cwd frontend format:check
+
+  fmt:
+    desc: Formats Go and frontend sources
+    cmds:
+      - golangci-lint fmt {{.GO_PKGS}}
+      - yarn --cwd frontend format
+
+  ci:
+    desc: Everything CI checks (bindings up to date, vet, lint, typecheck, tests, build)
+    cmds:
+      - task: check-gen
+      - task: vet
+      - task: lint
+      - task: typecheck
+      - task: test
+      - task: test-fe
+      - task: build
+      - task: check-clean
+
+  check-clean:
+    desc: Fails if a build rewrote tracked files (go.mod/go.sum, icons, bindings)
+    cmds:
+      - git diff --exit-code --stat -- go.mod go.sum build frontend/src/bindings frontend/package.json frontend/yarn.lock
