@@ -13,9 +13,13 @@ import (
 
 // GetMeta returns the project metadata.
 func (s *Store) GetMeta(ctx context.Context) (domain.ProjectMeta, error) {
+	return getMeta(ctx, s.g)
+}
+
+func getMeta(ctx context.Context, q querier) (domain.ProjectMeta, error) {
 	var m domain.ProjectMeta
 	var created, updated string
-	err := s.g.QueryRowContext(ctx, `SELECT id, title, genre, logline, tone, pov, tense, style_guide,
+	err := q.QueryRowContext(ctx, `SELECT id, title, genre, logline, tone, pov, tense, style_guide,
 		created_at, updated_at FROM project_meta`).Scan(&m.ID, &m.Title, &m.Genre, &m.Logline, &m.Tone,
 		&m.POV, &m.Tense, &m.StyleGuide, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -74,9 +78,13 @@ func insertSettings(ctx context.Context, q querier, st domain.ProjectSettings) e
 
 // GetSettings returns the project settings.
 func (s *Store) GetSettings(ctx context.Context) (domain.ProjectSettings, error) {
+	return getSettings(ctx, s.g)
+}
+
+func getSettings(ctx context.Context, q querier) (domain.ProjectSettings, error) {
 	var st domain.ProjectSettings
 	var raw string
-	err := s.g.QueryRowContext(ctx, `SELECT refine_threshold, refine_max_loops, review_criteria_json,
+	err := q.QueryRowContext(ctx, `SELECT refine_threshold, refine_max_loops, review_criteria_json,
 		context_paragraphs FROM project_settings WHERE id = 1`).
 		Scan(&st.RefineThreshold, &st.RefineMaxLoops, &raw, &st.ContextParagraphs)
 	if errors.Is(err, sql.ErrNoRows) {
