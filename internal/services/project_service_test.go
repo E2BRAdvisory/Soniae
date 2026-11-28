@@ -482,3 +482,19 @@ func TestConcurrentReadsAndDraftSaves(t *testing.T) {
 	}
 	wg2.Wait()
 }
+
+func TestCreateProjectOverOpenProjectKeepsItOpen(t *testing.T) {
+	s, _ := newTestProject(t)
+	ctx := context.Background()
+	p := filepath.Join(t.TempDir(), "a.soniae")
+	if _, err := s.CreateProject(ctx, p, "A"); err != nil {
+		t.Fatal(err)
+	}
+	mustNode(t, s, nil, domain.NodeAct, "kept")
+	_, err := s.CreateProject(ctx, p, "Again")
+	wantCode(t, err, CodeInvalidInput)
+	tree, err := s.GetTree(ctx)
+	if err != nil || len(tree) != 1 || tree[0].Title != "kept" {
+		t.Errorf("project must stay open and intact: tree %v, err %v", tree, err)
+	}
+}

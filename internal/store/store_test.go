@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/efremropelato/soniae/internal/domain"
 )
@@ -1082,5 +1084,125 @@ func TestConcurrentUse(t *testing.T) {
 			t.Errorf("versions not contiguous: %+v", list)
 			break
 		}
+	}
+}
+
+func TestApproveCreatesRevision(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	_, _, sc := mustScene(t, s, "Alba")
+	if _, err := s.SaveDraft(ctx, domain.SaveDraftInput{SceneID: sc.ID, ContentMD: "Prima stesura"}); err != nil {
+		t.Fatal(err)
+	}
+	approved := domain.StatusApproved
+	n, err := s.UpdateNode(ctx, domain.UpdateNodeInput{ID: sc.ID, Status: &approved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revs, err := s.ListRevisions(ctx, sc.ID)
+	if err != nil || len(revs) != 1 || revs[0].AuthorType != domain.AuthorHuman {
+		t.Fatalf("revisions after approve = %+v, err %v", revs, err)
+	}
+	if n.ActiveRevisionID == nil || *n.ActiveRevisionID != revs[0].ID {
+		t.Errorf("active revision = %v, want %s", n.ActiveRevisionID, revs[0].ID)
+	}
+	rev, _ := s.GetRevision(ctx, revs[0].ID)
+	if rev.ContentMD != "Prima stesura" {
+		t.Errorf("revision content = %q", rev.ContentMD)
+	}
+
+	// Approving again with an unchanged draft adds nothing.
+	if _, err := s.UpdateNode(ctx, domain.UpdateNodeInput{ID: sc.ID, Status: &approved}); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, s, "SELECT count(*) FROM scene_revisions WHERE scene_id = ?", sc.ID); got != 1 {
+		t.Errorf("revisions after second approve = %d, want 1", got)
+	}
+
+	// A changed draft gets a new revision.
+	d, _ := s.GetScene(ctx, sc.ID)
+	if _, err := s.SaveDraft(ctx, domain.SaveDraftInput{SceneID: sc.ID, ContentMD: "Seconda", ExpectedVersion: d.Draft.DraftVersion}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateNode(ctx, domain.UpdateNodeInput{ID: sc.ID, Status: &approved}); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, s, "SELECT count(*) FROM scene_revisions WHERE scene_id = ?", sc.ID); got != 2 {
+		t.Errorf("revisions after approving a changed draft = %d, want 2", got)
+	}
+
+	// Other statuses never create revisions.
+	inReview := domain.StatusInReview
+	if _, err := s.UpdateNode(ctx, domain.UpdateNodeInput{ID: sc.ID, Status: &inReview}); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, s, "SELECT count(*) FROM scene_revisions WHERE scene_id = ?", sc.ID); got != 2 {
+		t.Errorf("revisions after in_review = %d, want 2", got)
+	}
+}
+
+func TestCancelledContextKeepsConnectionSetup(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	act, _, sc := mustScene(t, s, "Alba")
+
+	// Interrupt long queries on the raw pool: the driver reports ErrBadConn
+	// and database/sql reopens the connection, which must be configured again.
+	for i := 0; i < 10; i++ {
+		cctx, cancel := context.WithTimeout(ctx, 3*time.Millisecond)
+		var n int64
+		_ = s.db.QueryRowContext(cctx, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 50000000) SELECT count(*) FROM c").Scan(&n)
+		cancel()
+	}
+	// Store methods with an already cancelled context fail cleanly.
+	dead, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.GetTree(dead); !errors.Is(err, context.Canceled) {
+		t.Errorf("GetTree(cancelled) = %v, want context.Canceled", err)
+	}
+	if _, err := s.CreateNode(dead, domain.CreateNodeInput{Type: domain.NodeAct, Title: "X"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("CreateNode(cancelled) = %v, want context.Canceled", err)
+	}
+
+	if v := count(t, s, "PRAGMA foreign_keys"); v != 1 {
+		t.Errorf("foreign_keys = %d, want 1", v)
+	}
+	var mode string
+	if err := s.db.QueryRow("PRAGMA locking_mode").Scan(&mode); err != nil || mode != "exclusive" {
+		t.Errorf("locking_mode = %q, err %v", mode, err)
+	}
+	if exists(t, s.Path()+"-shm") {
+		t.Error("-shm file appeared")
+	}
+	if _, err := Open(ctx, s.Path()); !errors.Is(err, domain.ErrProjectLocked) {
+		t.Errorf("second Open = %v, want ErrProjectLocked", err)
+	}
+	if err := s.DeleteNode(ctx, act.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, s, "SELECT count(*) FROM manuscript_nodes WHERE id = ?", sc.ID); got != 0 {
+		t.Errorf("scene left orphaned after DeleteNode: %d", got)
+	}
+	if got := count(t, s, "SELECT count(*) FROM scene_drafts"); got != 0 {
+		t.Errorf("drafts left orphaned: %d", got)
+	}
+}
+
+func TestEveryPoolConnectionIsConfigured(t *testing.T) {
+	// Force the pool to drop its connection: the next one must still have
+	// the pragmas and the lock.
+	ctx := context.Background()
+	s := newStore(t)
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	_ = conn.Close()
+	if v := count(t, s, "PRAGMA foreign_keys"); v != 1 {
+		t.Errorf("foreign_keys after reconnect = %d, want 1", v)
+	}
+	if _, err := Open(ctx, s.Path()); !errors.Is(err, domain.ErrProjectLocked) {
+		t.Errorf("second Open after reconnect = %v, want ErrProjectLocked", err)
 	}
 }

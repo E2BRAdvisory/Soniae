@@ -34,7 +34,7 @@ func loadDraft(ctx context.Context, q querier, sceneID string) (domain.Draft, er
 // IDs of the linked bible entries.
 func (s *Store) GetScene(ctx context.Context, id string) (domain.Scene, error) {
 	var out domain.Scene
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx guarded) error {
 		if err := requireScene(ctx, tx, id); err != nil {
 			return err
 		}
@@ -59,7 +59,7 @@ func (s *Store) GetScene(ctx context.Context, id string) (domain.Scene, error) {
 // in.ExpectedVersion. The FTS row is updated in the same transaction.
 func (s *Store) SaveDraft(ctx context.Context, in domain.SaveDraftInput) (domain.Draft, error) {
 	var out domain.Draft
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx guarded) error {
 		if err := requireScene(ctx, tx, in.SceneID); err != nil {
 			return err
 		}

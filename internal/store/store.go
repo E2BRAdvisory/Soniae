@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"github.com/efremropelato/soniae/internal/domain"
 )
 
@@ -27,6 +29,7 @@ const timeLayout = "2006-01-02T15:04:05.000000000Z07:00"
 // single SQLite connection serializes the operations.
 type Store struct {
 	db   *sql.DB
+	g    guarded // db with cancellation detached, see guarded
 	path string
 	now  func() time.Time
 
@@ -39,6 +42,68 @@ type querier interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// guarded wraps a *sql.DB or *sql.Tx and shields the driver from context
+// cancellation. With modernc.org/sqlite a query interrupted by a cancelled
+// context makes the driver report driver.ErrBadConn, and database/sql then
+// throws the connection away. Even though every new connection is configured
+// again (see connectionHook), losing the connection mid-operation is never
+// worth it: Wails cancels the context when the frontend drops a promise, and
+// a half-finished write must not be abandoned. So a context that is already
+// done fails the call up front (database/sql checks it before touching any
+// connection) and a live one is detached with context.WithoutCancel: the
+// operation then runs to completion. Values of the context are kept.
+type guarded struct{ q querier }
+
+func detach(ctx context.Context) context.Context {
+	if ctx.Err() != nil {
+		return ctx // database/sql returns ctx.Err() without using a connection
+	}
+	return context.WithoutCancel(ctx)
+}
+
+func (g guarded) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return g.q.ExecContext(detach(ctx), query, args...)
+}
+
+func (g guarded) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return g.q.QueryContext(detach(ctx), query, args...)
+}
+
+func (g guarded) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return g.q.QueryRowContext(detach(ctx), query, args...)
+}
+
+// driverName is the private driver of project files: the stock "sqlite"
+// driver plus connectionHook on every connection it opens.
+const driverName = "soniae-sqlite"
+
+func init() {
+	d := &sqlite.Driver{}
+	d.RegisterConnectionHook(connectionHook)
+	sql.Register(driverName, d)
+}
+
+// connectionHook runs on EVERY connection the pool opens, not only the first:
+// database/sql may discard and reopen a connection at any time. It applies
+// the ADR 0002 settings in order (exclusive locking before anything touches
+// the file, so no -shm is created) and takes the exclusive lock at once. A
+// connection that cannot get the lock fails to open.
+func connectionHook(conn sqlite.ExecQuerierContext, _ string) error {
+	ctx := context.Background()
+	for _, stmt := range []string{
+		"PRAGMA locking_mode=EXCLUSIVE",
+		"PRAGMA foreign_keys=ON",
+		"PRAGMA busy_timeout=0",
+		"BEGIN IMMEDIATE",
+		"COMMIT",
+	} {
+		if _, err := conn.ExecContext(ctx, stmt, nil); err != nil {
+			return fmt.Errorf("%s: %w", stmt, err)
+		}
+	}
+	return nil
 }
 
 // Create makes a new project file at path. It fails if the file exists.
@@ -61,7 +126,7 @@ func Create(ctx context.Context, path, title string) (*Store, error) {
 		removeProjectFiles(abs)
 		return nil, err
 	}
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
+	err = s.inTx(ctx, func(tx guarded) error {
 		ts := s.stamp()
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO project_meta (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`,
@@ -122,7 +187,7 @@ func removeProjectFiles(abs string) {
 // connect runs the ADR 0002 open sequence: pragmas (exclusive locking before
 // WAL), identity check, WAL, immediate lock acquisition, migrations.
 func connect(ctx context.Context, abs string, create bool) (*Store, error) {
-	db, err := sql.Open(DriverName, abs)
+	db, err := sql.Open(driverName, abs)
 	if err != nil {
 		return nil, fmt.Errorf("open project: %w", err)
 	}
@@ -136,14 +201,10 @@ func connect(ctx context.Context, abs string, create bool) (*Store, error) {
 		return nil, classifyOpenError(abs, err)
 	}
 
-	for _, p := range []string{
-		"PRAGMA locking_mode=EXCLUSIVE",
-		"PRAGMA busy_timeout=0",
-		"PRAGMA foreign_keys=ON",
-	} {
-		if _, err := db.ExecContext(ctx, p); err != nil {
-			return fail(fmt.Errorf("%s: %w", p, err))
-		}
+	// Pragmas and the lock come from connectionHook: connect now, so a locked
+	// or foreign file fails here.
+	if err := db.PingContext(ctx); err != nil {
+		return fail(err)
 	}
 
 	latest, err := latestVersion()
@@ -175,35 +236,16 @@ func connect(ctx context.Context, abs string, create bool) (*Store, error) {
 		return fail(fmt.Errorf("journal_mode is %q, want wal", mode))
 	}
 
-	// Take the exclusive lock now, so a second Open fails here and not at
-	// the first write.
-	if err := lockNow(ctx, db); err != nil {
-		return fail(err)
-	}
-
 	if create {
 		if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 			return fail(err)
 		}
 	}
-	s := &Store{db: db, path: abs, now: time.Now}
+	s := &Store{db: db, g: guarded{q: db}, path: abs, now: time.Now}
 	if err := migrate(ctx, db, s.stamp); err != nil {
 		return fail(err)
 	}
 	return s, nil
-}
-
-func lockNow(ctx context.Context, db *sql.DB) error {
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return err
-	}
-	_, err = conn.ExecContext(ctx, "COMMIT")
-	return err
 }
 
 var errNotProject = errors.New("not a Soniae project")
@@ -256,7 +298,7 @@ func (s *Store) SaveCopy(ctx context.Context, dest string) error {
 	}
 	// Write next to the destination and rename: no half-written copy.
 	tmp := abs + ".tmp-" + domain.NewID()
-	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", tmp); err != nil {
+	if _, err := s.g.ExecContext(ctx, "VACUUM INTO ?", tmp); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("save copy: %w", err)
 	}
@@ -268,8 +310,8 @@ func (s *Store) SaveCopy(ctx context.Context, dest string) error {
 }
 
 // inTx runs fn in a transaction, rolling back on error or panic.
-func (s *Store) inTx(ctx context.Context, fn func(tx *sql.Tx) error) (err error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Store) inTx(ctx context.Context, fn func(tx guarded) error) (err error) {
+	tx, err := s.db.BeginTx(detach(ctx), nil)
 	if err != nil {
 		return err
 	}
@@ -282,7 +324,7 @@ func (s *Store) inTx(ctx context.Context, fn func(tx *sql.Tx) error) (err error)
 			_ = tx.Rollback()
 		}
 	}()
-	if err = fn(tx); err != nil {
+	if err = fn(guarded{q: tx}); err != nil {
 		return err
 	}
 	return tx.Commit()

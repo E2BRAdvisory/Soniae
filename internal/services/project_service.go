@@ -135,6 +135,14 @@ func (s *ProjectService) CreateProject(ctx context.Context, path, title string) 
 			return domain.ProjectMeta{}, toAppError(fmt.Errorf("%w: destination folder does not exist", domain.ErrInvalidInput))
 		}
 	}
+	// Creating over the open project can only fail (the file exists): refuse
+	// before swap closes it, so the project stays open.
+	s.mu.RLock()
+	same := s.st != nil && sameFile(s.st.Path(), path)
+	s.mu.RUnlock()
+	if same {
+		return domain.ProjectMeta{}, toAppError(fmt.Errorf("%w: %q is the open project", domain.ErrInvalidInput, filepath.Base(path)))
+	}
 	return s.swap(ctx, func() (*store.Store, error) { return store.Create(ctx, path, title) }, path)
 }
 

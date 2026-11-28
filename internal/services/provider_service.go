@@ -52,7 +52,7 @@ func (s *ProviderService) SaveProvider(_ context.Context, in domain.ProviderConf
 	in.Name = strings.TrimSpace(in.Name)
 	in.BaseURL = strings.TrimSpace(in.BaseURL)
 	if in.Name == "" || in.BaseURL == "" || !in.Kind.Valid() {
-		return domain.ProviderConfig{}, fmt.Errorf("%w: provider needs a name, a base URL and a valid kind", domain.ErrInvalidInput)
+		return domain.ProviderConfig{}, toAppError(fmt.Errorf("%w: provider needs a name, a base URL and a valid kind", domain.ErrInvalidInput))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -64,7 +64,7 @@ func (s *ProviderService) SaveProvider(_ context.Context, in domain.ProviderConf
 	}
 	i := s.indexLocked(in.ID)
 	if i < 0 {
-		return domain.ProviderConfig{}, fmt.Errorf("%w: provider %s", domain.ErrNotFound, in.ID)
+		return domain.ProviderConfig{}, toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, in.ID))
 	}
 	in.HasAPIKey = s.providers[i].HasAPIKey
 	s.providers[i] = in
@@ -77,7 +77,7 @@ func (s *ProviderService) DeleteProvider(_ context.Context, id string) error {
 	defer s.mu.Unlock()
 	i := s.indexLocked(id)
 	if i < 0 {
-		return fmt.Errorf("%w: provider %s", domain.ErrNotFound, id)
+		return toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, id))
 	}
 	s.providers = append(s.providers[:i], s.providers[i+1:]...)
 	for _, p := range []*domain.RoleProfile{&s.matrix.Writer, &s.matrix.Reviewer, &s.matrix.Summarizer} {
@@ -96,7 +96,7 @@ func (s *ProviderService) SetAPIKey(_ context.Context, providerID, key string) e
 	defer s.mu.Unlock()
 	i := s.indexLocked(providerID)
 	if i < 0 {
-		return fmt.Errorf("%w: provider %s", domain.ErrNotFound, providerID)
+		return toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, providerID))
 	}
 	s.providers[i].HasAPIKey = strings.TrimSpace(key) != ""
 	return nil
@@ -107,7 +107,7 @@ func (s *ProviderService) DiscoverModels(_ context.Context, providerID string) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.indexLocked(providerID) < 0 {
-		return nil, fmt.Errorf("%w: provider %s", domain.ErrNotFound, providerID)
+		return nil, toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, providerID))
 	}
 	return []domain.ModelInfo{
 		{ID: "llama3.1:8b", ContextWindow: 131072},
@@ -121,7 +121,7 @@ func (s *ProviderService) TestConnection(_ context.Context, providerID string) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.indexLocked(providerID) < 0 {
-		return domain.ConnectionTest{}, fmt.Errorf("%w: provider %s", domain.ErrNotFound, providerID)
+		return domain.ConnectionTest{}, toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, providerID))
 	}
 	return domain.ConnectionTest{OK: true, TTFTMs: 312}, nil
 }
@@ -141,10 +141,10 @@ func (s *ProviderService) SetRoleMatrix(_ context.Context, m domain.RoleMatrix) 
 	defer s.mu.Unlock()
 	for _, p := range []domain.RoleProfile{m.Writer, m.Reviewer, m.Summarizer} {
 		if p.Temperature < 0 || p.Temperature > 2 || p.MaxOutputTokens < 0 || p.ReasoningBudget < 0 || p.ContextWindow < 0 {
-			return domain.RoleMatrix{}, fmt.Errorf("%w: %s profile has out-of-range parameters", domain.ErrInvalidInput, p.Role)
+			return domain.RoleMatrix{}, toAppError(fmt.Errorf("%w: %s profile has out-of-range parameters", domain.ErrInvalidInput, p.Role))
 		}
 		if p.ProviderID != "" && s.indexLocked(p.ProviderID) < 0 {
-			return domain.RoleMatrix{}, fmt.Errorf("%w: provider %s", domain.ErrNotFound, p.ProviderID)
+			return domain.RoleMatrix{}, toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, p.ProviderID))
 		}
 	}
 	s.matrix = cloneMatrix(m)

@@ -39,7 +39,7 @@ func loadRevision(ctx context.Context, q querier, id string) (domain.Revision, e
 
 // insertRevision is the only writer of scene_revisions: INSERT, with
 // version_num = max + 1 computed in the caller's transaction.
-func (s *Store) insertRevision(ctx context.Context, tx *sql.Tx, sceneID string, author domain.AuthorType,
+func (s *Store) insertRevision(ctx context.Context, tx guarded, sceneID string, author domain.AuthorType,
 	model, content string, makeActive bool,
 ) (domain.Revision, error) {
 	if !author.Valid() {
@@ -78,7 +78,7 @@ func (s *Store) CreateRevision(ctx context.Context, sceneID string, author domai
 	model, content string, makeActive bool,
 ) (domain.Revision, error) {
 	var out domain.Revision
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx guarded) error {
 		var err error
 		out, err = s.insertRevision(ctx, tx, sceneID, author, model, content, makeActive)
 		return err
@@ -94,33 +94,9 @@ func (s *Store) CreateRevision(ctx context.Context, sceneID string, author domai
 // written.
 func (s *Store) SnapshotScene(ctx context.Context, sceneID string) (domain.Revision, error) {
 	var out domain.Revision
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		if err := requireScene(ctx, tx, sceneID); err != nil {
-			return err
-		}
-		d, err := loadDraft(ctx, tx, sceneID)
-		if err != nil {
-			return err
-		}
-		var active sql.NullString
-		if err := tx.QueryRowContext(ctx, "SELECT active_revision_id FROM manuscript_nodes WHERE id = ?", sceneID).
-			Scan(&active); err != nil {
-			return err
-		}
-		if active.Valid {
-			cur, err := loadRevision(ctx, tx, active.String)
-			if err != nil {
-				return fmt.Errorf("active revision of scene %s: %w", sceneID, err)
-			}
-			if cur.SceneID != sceneID {
-				return fmt.Errorf("active revision %s belongs to another scene", cur.ID)
-			}
-			if cur.ContentMD == d.ContentMD {
-				out = cur
-				return nil
-			}
-		}
-		out, err = s.insertRevision(ctx, tx, sceneID, domain.AuthorHuman, "", d.ContentMD, true)
+	err := s.inTx(ctx, func(tx guarded) error {
+		var err error
+		out, err = s.snapshotTx(ctx, tx, sceneID)
 		return err
 	})
 	if err != nil {
@@ -129,12 +105,41 @@ func (s *Store) SnapshotScene(ctx context.Context, sceneID string) (domain.Revis
 	return out, nil
 }
 
+// snapshotTx is SnapshotScene inside the caller's transaction.
+func (s *Store) snapshotTx(ctx context.Context, tx guarded, sceneID string) (domain.Revision, error) {
+	if err := requireScene(ctx, tx, sceneID); err != nil {
+		return domain.Revision{}, err
+	}
+	d, err := loadDraft(ctx, tx, sceneID)
+	if err != nil {
+		return domain.Revision{}, err
+	}
+	var active sql.NullString
+	if err := tx.QueryRowContext(ctx, "SELECT active_revision_id FROM manuscript_nodes WHERE id = ?", sceneID).
+		Scan(&active); err != nil {
+		return domain.Revision{}, err
+	}
+	if active.Valid {
+		cur, err := loadRevision(ctx, tx, active.String)
+		if err != nil {
+			return domain.Revision{}, fmt.Errorf("active revision of scene %s: %w", sceneID, err)
+		}
+		if cur.SceneID != sceneID {
+			return domain.Revision{}, fmt.Errorf("active revision %s belongs to another scene", cur.ID)
+		}
+		if cur.ContentMD == d.ContentMD {
+			return cur, nil
+		}
+	}
+	return s.insertRevision(ctx, tx, sceneID, domain.AuthorHuman, "", d.ContentMD, true)
+}
+
 // ListRevisions returns the revision history of a scene, newest first.
 func (s *Store) ListRevisions(ctx context.Context, sceneID string) ([]domain.RevisionSummary, error) {
-	if err := requireScene(ctx, s.db, sceneID); err != nil {
+	if err := requireScene(ctx, s.g, sceneID); err != nil {
 		return nil, fmt.Errorf("list revisions: %w", err)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, scene_id, version_num, author_type, model_used, word_count, created_at
+	rows, err := s.g.QueryContext(ctx, `SELECT id, scene_id, version_num, author_type, model_used, word_count, created_at
 		FROM scene_revisions WHERE scene_id = ? ORDER BY version_num DESC`, sceneID)
 	if err != nil {
 		return nil, fmt.Errorf("list revisions: %w", err)
@@ -160,5 +165,5 @@ func (s *Store) ListRevisions(ctx context.Context, sceneID string) ([]domain.Rev
 
 // GetRevision returns a revision with its content.
 func (s *Store) GetRevision(ctx context.Context, id string) (domain.Revision, error) {
-	return loadRevision(ctx, s.db, id)
+	return loadRevision(ctx, s.g, id)
 }

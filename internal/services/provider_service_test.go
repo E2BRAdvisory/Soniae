@@ -133,3 +133,26 @@ func TestAPIKeyNeverAppearsInOutput(t *testing.T) {
 		t.Error("empty key must clear HasAPIKey")
 	}
 }
+
+func TestProviderErrorsCarryCodes(t *testing.T) {
+	s := NewProviderService()
+	ctx := context.Background()
+	_, err := s.SaveProvider(ctx, domain.ProviderConfig{Name: "x", Kind: "bogus", BaseURL: "u"})
+	wantCode(t, err, CodeInvalidInput)
+	_, err = s.SaveProvider(ctx, domain.ProviderConfig{ID: "nope", Name: "x", Kind: domain.ProviderAnthropic, BaseURL: "u"})
+	wantCode(t, err, CodeNotFound)
+	wantCode(t, s.DeleteProvider(ctx, "nope"), CodeNotFound)
+	wantCode(t, s.SetAPIKey(ctx, "nope", "k"), CodeNotFound)
+	_, err = s.DiscoverModels(ctx, "nope")
+	wantCode(t, err, CodeNotFound)
+	_, err = s.TestConnection(ctx, "nope")
+	wantCode(t, err, CodeNotFound)
+	m := domain.DefaultRoleMatrix()
+	m.Writer.Temperature = 9
+	_, err = s.SetRoleMatrix(ctx, m)
+	wantCode(t, err, CodeInvalidInput)
+	m = domain.DefaultRoleMatrix()
+	m.Writer.ProviderID = "nope"
+	_, err = s.SetRoleMatrix(ctx, m)
+	wantCode(t, err, CodeNotFound)
+}

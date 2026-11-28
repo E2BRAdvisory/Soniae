@@ -62,10 +62,10 @@ type wailsDialogs struct{ app *application.App }
 
 func (w wailsDialogs) ChooseOpenPath() (string, error) {
 	d := w.app.Dialog.OpenFile().
-		SetTitle("Open project").
+		SetTitle("Apri progetto").
 		CanChooseFiles(true).
 		CanChooseDirectories(false).
-		AddFilter("Soniae project", "*"+projectExt)
+		AddFilter("Progetto Soniae", "*"+projectExt)
 	if win := w.app.Window.Current(); win != nil {
 		d.AttachToWindow(win)
 	}
@@ -74,10 +74,10 @@ func (w wailsDialogs) ChooseOpenPath() (string, error) {
 
 func (w wailsDialogs) ChooseSavePath(name string) (string, error) {
 	d := w.app.Dialog.SaveFile().
-		SetMessage("Create project").
+		SetMessage("Nuovo progetto").
 		CanCreateDirectories(true).
 		SetFilename(name).
-		AddFilter("Soniae project", "*"+projectExt)
+		AddFilter("Progetto Soniae", "*"+projectExt)
 	if win := w.app.Window.Current(); win != nil {
 		d.AttachToWindow(win)
 	}

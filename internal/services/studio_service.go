@@ -116,7 +116,7 @@ func (s *StudioService) emit(name string, data any) {
 // at once. Progress arrives as soniae:* events.
 func (s *StudioService) RunScenePipeline(_ context.Context, sceneID string, mode domain.PipelineMode) (string, error) {
 	if sceneID == "" || !mode.Valid() {
-		return "", fmt.Errorf("%w: scene ID and a valid pipeline mode are required", domain.ErrInvalidInput)
+		return "", toAppError(fmt.Errorf("%w: scene ID and a valid pipeline mode are required", domain.ErrInvalidInput))
 	}
 	// The job outlives the request context: it has its own, cancelled by
 	// CancelJob or ServiceShutdown.
@@ -136,11 +136,11 @@ func (s *StudioService) RunScenePipeline(_ context.Context, sceneID string, mode
 }
 
 // CancelJob asks a running job to stop. The job ends with a
-// soniae:pipeline:error event with code "cancelled".
+// soniae:pipeline:error event with code "canceled".
 func (s *StudioService) CancelJob(_ context.Context, jobID string) error {
 	v, ok := s.jobs.Load(jobID)
 	if !ok {
-		return fmt.Errorf("%w: job %s", domain.ErrNotFound, jobID)
+		return toAppError(fmt.Errorf("%w: job %s", domain.ErrNotFound, jobID))
 	}
 	v.(*job).cancel()
 	return nil
@@ -191,7 +191,7 @@ func (s *StudioService) runStub(ctx context.Context, j *job) {
 	cancelled := func() {
 		s.jobs.Delete(id)
 		s.emit(EventPipelineError, PipelineErrorEvent{
-			JobID: id, SceneID: scene, Code: "cancelled", Message: "pipeline cancelled",
+			JobID: id, SceneID: scene, Code: string(CodeCanceled), Message: "pipeline cancelled",
 		})
 	}
 

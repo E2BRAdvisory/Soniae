@@ -122,7 +122,7 @@ func TestCancelJobEmitsCancelled(t *testing.T) {
 
 	evs := em.snapshot()
 	last, ok := evs[len(evs)-1].data.(PipelineErrorEvent)
-	if !ok || last.Code != "cancelled" || last.JobID != id || evs[len(evs)-1].name != EventPipelineError {
+	if !ok || last.Code != "canceled" || last.JobID != id || evs[len(evs)-1].name != EventPipelineError {
 		t.Fatalf("last event = %+v", evs[len(evs)-1])
 	}
 	for _, e := range evs {
@@ -172,4 +172,15 @@ func TestStudioWithoutEmitterDoesNotPanic(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.wait()
+}
+
+func TestStudioErrorsCarryCodes(t *testing.T) {
+	s, _ := newTestStudio(t, time.Millisecond)
+	ctx := context.Background()
+	_, err := s.RunScenePipeline(ctx, "", domain.ModeAutoRefine)
+	wantCode(t, err, CodeInvalidInput)
+	wantCode(t, s.CancelJob(ctx, "nope"), CodeNotFound)
+	if string(CodeCanceled) != "canceled" {
+		t.Errorf("CodeCanceled = %q", CodeCanceled)
+	}
 }

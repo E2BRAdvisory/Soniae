@@ -42,7 +42,7 @@ func (s *Store) ListBible(ctx context.Context, category domain.BibleCategory) ([
 		args = append(args, string(category))
 	}
 	q += " ORDER BY name COLLATE NOCASE, name, id"
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.g.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list bible: %w", err)
 	}
@@ -94,11 +94,11 @@ func (s *Store) SaveBibleEntry(ctx context.Context, in domain.BibleEntryInput) (
 	id := in.ID
 	if id == "" {
 		id = domain.NewID()
-		_, err = s.db.ExecContext(ctx, `INSERT INTO bible_entries (id, category, name, summary, details_json, updated_at)
+		_, err = s.g.ExecContext(ctx, `INSERT INTO bible_entries (id, category, name, summary, details_json, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?)`, id, string(in.Category), name, in.Summary, details, s.stamp())
 	} else {
 		var res sql.Result
-		res, err = s.db.ExecContext(ctx, `UPDATE bible_entries SET category = ?, name = ?, summary = ?,
+		res, err = s.g.ExecContext(ctx, `UPDATE bible_entries SET category = ?, name = ?, summary = ?,
 			details_json = ?, updated_at = ? WHERE id = ?`,
 			string(in.Category), name, in.Summary, details, s.stamp(), id)
 		if err == nil {
@@ -110,7 +110,7 @@ func (s *Store) SaveBibleEntry(ctx context.Context, in domain.BibleEntryInput) (
 	if err != nil {
 		return domain.BibleEntry{}, fmt.Errorf("save bible entry: %w", err)
 	}
-	e, err := scanBible(s.db.QueryRowContext(ctx, "SELECT "+bibleCols+" FROM bible_entries WHERE id = ?", id))
+	e, err := scanBible(s.g.QueryRowContext(ctx, "SELECT "+bibleCols+" FROM bible_entries WHERE id = ?", id))
 	if err != nil {
 		return e, fmt.Errorf("save bible entry: %w", err)
 	}
@@ -119,7 +119,7 @@ func (s *Store) SaveBibleEntry(ctx context.Context, in domain.BibleEntryInput) (
 
 // DeleteBibleEntry removes an entry; its scene links cascade.
 func (s *Store) DeleteBibleEntry(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, "DELETE FROM bible_entries WHERE id = ?", id)
+	res, err := s.g.ExecContext(ctx, "DELETE FROM bible_entries WHERE id = ?", id)
 	if err != nil {
 		return fmt.Errorf("delete bible entry: %w", err)
 	}
@@ -132,7 +132,7 @@ func (s *Store) DeleteBibleEntry(ctx context.Context, id string) error {
 // LinkBible adds or removes the link between a scene and a bible entry. It
 // is idempotent in both directions.
 func (s *Store) LinkBible(ctx context.Context, sceneID, bibleID string, linked bool) error {
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx guarded) error {
 		if err := requireScene(ctx, tx, sceneID); err != nil {
 			return err
 		}
@@ -160,10 +160,10 @@ func (s *Store) LinkBible(ctx context.Context, sceneID, bibleID string, linked b
 // ListSceneBibleIDs returns the IDs of the entries linked to a scene,
 // ordered by entry name.
 func (s *Store) ListSceneBibleIDs(ctx context.Context, sceneID string) ([]string, error) {
-	if err := requireScene(ctx, s.db, sceneID); err != nil {
+	if err := requireScene(ctx, s.g, sceneID); err != nil {
 		return nil, fmt.Errorf("list scene bible ids: %w", err)
 	}
-	return sceneBibleIDs(ctx, s.db, sceneID)
+	return sceneBibleIDs(ctx, s.g, sceneID)
 }
 
 func sceneBibleIDs(ctx context.Context, q querier, sceneID string) ([]string, error) {

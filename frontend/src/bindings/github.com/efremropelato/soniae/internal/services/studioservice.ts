@@ -19,7 +19,7 @@ import * as domain$0 from "../domain/models.js";
 
 /**
  * CancelJob asks a running job to stop. The job ends with a
- * soniae:pipeline:error event with code "cancelled".
+ * soniae:pipeline:error event with code "canceled".
  */
 export function CancelJob(jobID: string): $CancellablePromise<void> {
     return $Call.ByID(201588166, jobID);

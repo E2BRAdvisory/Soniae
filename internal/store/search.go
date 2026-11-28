@@ -52,7 +52,7 @@ func (s *Store) Search(ctx context.Context, query string, limit int) ([]domain.S
 		limit = defaultSearchLimit
 	}
 	limit = min(limit, maxSearchLimit)
-	rows, err := s.db.QueryContext(ctx, `SELECT scene_id, title, snippet(manuscript_fts, 2, '«', '»', '…', 12)
+	rows, err := s.g.QueryContext(ctx, `SELECT scene_id, title, snippet(manuscript_fts, 2, '«', '»', '…', 12)
 		FROM manuscript_fts WHERE manuscript_fts MATCH ? ORDER BY rank LIMIT ?`, q, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)

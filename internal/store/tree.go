@@ -69,7 +69,7 @@ func subtreeWords(ctx context.Context, q querier, id string) (int, error) {
 
 // GetNode returns a node with its word count.
 func (s *Store) GetNode(ctx context.Context, id string) (domain.Node, error) {
-	return getNodeWithWords(ctx, s.db, id)
+	return getNodeWithWords(ctx, s.g, id)
 }
 
 func getNodeWithWords(ctx context.Context, q querier, id string) (domain.Node, error) {
@@ -84,7 +84,7 @@ func getNodeWithWords(ctx context.Context, q querier, id string) (domain.Node, e
 // GetTree returns the whole manuscript tree ordered by sort_order. Scene word
 // counts come from the working drafts; acts and chapters sum their children.
 func (s *Store) GetTree(ctx context.Context) ([]domain.TreeNode, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeCols+`, COALESCE(d.content_md, '')
+	rows, err := s.g.QueryContext(ctx, `SELECT `+nodeCols+`, COALESCE(d.content_md, '')
 		FROM manuscript_nodes n LEFT JOIN scene_drafts d ON d.scene_id = n.id
 		ORDER BY n.sort_order, n.id`)
 	if err != nil {
@@ -165,7 +165,7 @@ func (s *Store) CreateNode(ctx context.Context, in domain.CreateNodeInput) (doma
 		return domain.Node{}, fmt.Errorf("%w: unknown node type %q", domain.ErrInvalidInput, in.Type)
 	}
 	var out domain.Node
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx guarded) error {
 		var parentType domain.NodeType
 		if in.ParentID != nil {
 			p, err := loadNode(ctx, tx, *in.ParentID)
@@ -215,7 +215,7 @@ func (s *Store) CreateNode(ctx context.Context, in domain.CreateNodeInput) (doma
 // UpdateNode patches title, beat and status. Status applies to scenes only.
 func (s *Store) UpdateNode(ctx context.Context, in domain.UpdateNodeInput) (domain.Node, error) {
 	var out domain.Node
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx guarded) error {
 		n, err := loadNode(ctx, tx, in.ID)
 		if err != nil {
 			return err
@@ -253,6 +253,14 @@ func (s *Store) UpdateNode(ctx context.Context, in domain.UpdateNodeInput) (doma
 				return err
 			}
 		}
+		// ADR 0004: approving a scene freezes its text as an immutable human
+		// revision, in the same transaction as the status change. No
+		// duplicate when the draft equals the active revision.
+		if in.Status != nil && *in.Status == domain.StatusApproved && n.Type == domain.NodeScene {
+			if _, err := s.snapshotTx(ctx, tx, n.ID); err != nil {
+				return err
+			}
+		}
 		out, err = getNodeWithWords(ctx, tx, n.ID)
 		return err
 	})
@@ -275,7 +283,7 @@ func (s *Store) MoveNode(ctx context.Context, in domain.MoveNodeInput) (domain.N
 		return domain.Node{}, fmt.Errorf("%w: negative index %d", domain.ErrInvalidInput, in.Index)
 	}
 	var out domain.Node
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx guarded) error {
 		n, err := loadNode(ctx, tx, in.ID)
 		if err != nil {
 			return err
@@ -381,7 +389,7 @@ func checkNotDescendant(ctx context.Context, q querier, id string, newParent dom
 // children, drafts, revisions and links; the FTS rows of the scenes in the
 // subtree are removed in the same transaction.
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx guarded) error {
 		if _, err := loadNode(ctx, tx, id); err != nil {
 			return err
 		}

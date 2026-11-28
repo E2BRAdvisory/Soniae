@@ -15,7 +15,7 @@ import (
 func (s *Store) GetMeta(ctx context.Context) (domain.ProjectMeta, error) {
 	var m domain.ProjectMeta
 	var created, updated string
-	err := s.db.QueryRowContext(ctx, `SELECT id, title, genre, logline, tone, pov, tense, style_guide,
+	err := s.g.QueryRowContext(ctx, `SELECT id, title, genre, logline, tone, pov, tense, style_guide,
 		created_at, updated_at FROM project_meta`).Scan(&m.ID, &m.Title, &m.Genre, &m.Logline, &m.Tone,
 		&m.POV, &m.Tense, &m.StyleGuide, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -40,7 +40,7 @@ func (s *Store) UpdateMeta(ctx context.Context, in domain.ProjectMeta) (domain.P
 	if title == "" {
 		return domain.ProjectMeta{}, fmt.Errorf("%w: project title is empty", domain.ErrInvalidInput)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE project_meta SET title = ?, genre = ?, logline = ?, tone = ?,
+	res, err := s.g.ExecContext(ctx, `UPDATE project_meta SET title = ?, genre = ?, logline = ?, tone = ?,
 		pov = ?, tense = ?, style_guide = ?, updated_at = ?`,
 		title, in.Genre, in.Logline, in.Tone, in.POV, in.Tense, in.StyleGuide, s.stamp())
 	if err != nil {
@@ -76,7 +76,7 @@ func insertSettings(ctx context.Context, q querier, st domain.ProjectSettings) e
 func (s *Store) GetSettings(ctx context.Context) (domain.ProjectSettings, error) {
 	var st domain.ProjectSettings
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT refine_threshold, refine_max_loops, review_criteria_json,
+	err := s.g.QueryRowContext(ctx, `SELECT refine_threshold, refine_max_loops, review_criteria_json,
 		context_paragraphs FROM project_settings WHERE id = 1`).
 		Scan(&st.RefineThreshold, &st.RefineMaxLoops, &raw, &st.ContextParagraphs)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -100,7 +100,7 @@ func (s *Store) UpdateSettings(ctx context.Context, st domain.ProjectSettings) (
 	if err := st.Validate(); err != nil {
 		return domain.ProjectSettings{}, err
 	}
-	if err := insertSettings(ctx, s.db, st); err != nil {
+	if err := insertSettings(ctx, s.g, st); err != nil {
 		return domain.ProjectSettings{}, fmt.Errorf("update settings: %w", err)
 	}
 	return s.GetSettings(ctx)
