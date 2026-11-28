@@ -1,0 +1,163 @@
+import { lazy, Suspense, useCallback, type FocusEvent } from "react";
+import {
+  Alert,
+  Box,
+  Button,
+  CircularProgress,
+  Divider,
+  Snackbar,
+  Stack,
+  Typography,
+} from "@mui/material";
+import { useSceneStore } from "../../stores/sceneStore";
+import { ConflictDialog } from "./ConflictDialog";
+import { EditorErrorBoundary } from "./EditorErrorBoundary";
+import { SaveStatus } from "./SaveStatus";
+import { StatsBar } from "./StatsBar";
+
+// Milkdown is heavy: its own chunk, fetched when the first scene opens.
+const MilkdownEditor = lazy(() => import("./MilkdownEditor"));
+
+/** Center panel: the scene editor with save status and live statistics. */
+export function EditorPane() {
+  const sceneId = useSceneStore((s) => s.sceneId);
+  const node = useSceneStore((s) => s.node);
+  const loadStatus = useSceneStore((s) => s.loadStatus);
+  const loadError = useSceneStore((s) => s.loadError);
+  const loadedContent = useSceneStore((s) => s.loadedContent);
+  const editorKey = useSceneStore((s) => s.editorKey);
+  const notice = useSceneStore((s) => s.notice);
+  const saveVersion = useSceneStore((s) => s.saveVersion);
+  const dismissNotice = useSceneStore((s) => s.dismissNotice);
+
+  const onChange = useCallback(
+    (md: string, key: number) => useSceneStore.getState().setContent(md, key),
+    [],
+  );
+  const onReady = useCallback(
+    (canonical: string, key: number) => useSceneStore.getState().setBaseline(canonical, key),
+    [],
+  );
+  // Leaving the editor saves right away (focus moving inside it does not).
+  const onBlur = useCallback((e: FocusEvent<HTMLElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) return;
+    void useSceneStore.getState().flush();
+  }, []);
+
+  if (!sceneId) {
+    return (
+      <Box sx={{ height: "100%", display: "grid", placeItems: "center", p: 3 }}>
+        <Typography color="text.secondary">
+          Seleziona una scena nel Navigator per iniziare a scrivere.
+        </Typography>
+        <Notice notice={notice} onClose={dismissNotice} />
+      </Box>
+    );
+  }
+
+  return (
+    <Stack sx={{ height: "100%", minHeight: 0 }}>
+      <Stack
+        direction="row"
+        spacing={2}
+        sx={{ alignItems: "center", justifyContent: "space-between", px: 2, py: 1 }}
+      >
+        <Typography variant="subtitle1" component="h2" noWrap sx={{ minWidth: 0 }}>
+          {node?.title ?? "Scena"}
+        </Typography>
+        <Stack direction="row" spacing={2} sx={{ alignItems: "center", flexShrink: 0 }}>
+          <SaveStatus />
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={loadStatus !== "ready"}
+            onClick={() => void saveVersion()}
+          >
+            Salva versione
+          </Button>
+        </Stack>
+      </Stack>
+      <Divider />
+
+      <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }} onBlur={onBlur}>
+        {loadStatus === "loading" && (
+          <Stack direction="row" spacing={1} sx={{ p: 3, alignItems: "center" }}>
+            <CircularProgress size={16} />
+            <Typography variant="body2">Caricamento della scena…</Typography>
+          </Stack>
+        )}
+        {loadStatus === "error" && (
+          <Alert
+            severity="error"
+            role="alert"
+            sx={{ m: 2 }}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => void useSceneStore.getState().openScene(sceneId)}
+              >
+                Riprova
+              </Button>
+            }
+          >
+            {loadError}
+          </Alert>
+        )}
+        {loadStatus === "ready" && (
+          <EditorErrorBoundary>
+            <Suspense
+              fallback={
+                <Stack direction="row" spacing={1} sx={{ p: 3, alignItems: "center" }}>
+                  <CircularProgress size={16} />
+                  <Typography variant="body2">Caricamento dell'editor…</Typography>
+                </Stack>
+              }
+            >
+              <MilkdownEditor
+                key={editorKey}
+                editorKey={editorKey}
+                initialValue={loadedContent}
+                onChange={onChange}
+                onReady={onReady}
+              />
+            </Suspense>
+          </EditorErrorBoundary>
+        )}
+      </Box>
+
+      <Divider />
+      <Box sx={{ px: 2, py: 0.75 }}>
+        <StatsBar />
+      </Box>
+      <ConflictDialog />
+      <Notice notice={notice} onClose={dismissNotice} />
+    </Stack>
+  );
+}
+
+function Notice({
+  notice,
+  onClose,
+}: {
+  notice: { id: number; kind: "success" | "error"; text: string } | null;
+  onClose: () => void;
+}) {
+  return (
+    <Snackbar
+      key={notice?.id}
+      open={Boolean(notice)}
+      autoHideDuration={notice?.kind === "error" ? 8000 : 3500}
+      onClose={(_e, reason) => {
+        if (reason !== "clickaway") onClose();
+      }}
+      anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+    >
+      {notice ? (
+        <Alert severity={notice.kind} onClose={onClose} variant="filled" role="status">
+          {notice.text}
+        </Alert>
+      ) : undefined}
+    </Snackbar>
+  );
+}

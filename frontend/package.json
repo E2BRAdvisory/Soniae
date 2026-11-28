@@ -20,6 +20,7 @@
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.0",
     "@milkdown/crepe": "^7.20.0",
+    "@milkdown/kit": "^7.20.0",
     "@mui/material": "^9.6.0",
     "@wailsio/runtime": "3.1.0",
     "react": "^19.3.1",

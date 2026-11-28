@@ -1,49 +1,208 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const ping = vi.fn();
-vi.mock("../bindings/github.com/efremropelato/soniae/internal/services", () => ({
-  PingService: { Ping: () => ping() },
+vi.mock(
+  "../bindings/github.com/efremropelato/soniae/internal/services",
+  async () => (await import("../test/backend")).servicesModule,
+);
+vi.mock("../lib/events", async (orig) => ({
+  ...(await orig<typeof import("../lib/events")>()),
+  onEvent: (await import("../test/backend")).onEvent,
 }));
 
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { AppService, ProjectService, appError, emit, resetBackend } from "../test/backend";
+import { EVENTS } from "../lib/events";
+import { useProjectStore } from "../stores/projectStore";
+import { useSceneStore } from "../stores/sceneStore";
+import { useTreeStore } from "../stores/treeStore";
+import { useUiStore } from "../stores/uiStore";
 import { App } from "./App";
-import { useBackendStore } from "../stores/backendStore";
 
-describe("App", () => {
-  beforeEach(() => {
-    ping.mockReset();
-    useBackendStore.setState({ status: "idle", info: null, error: null });
+const RECENT = [
+  {
+    path: "/p/romanzo.soniae",
+    title: "Il romanzo",
+    openedAt: "2026-11-20T10:00:00Z",
+    exists: true,
+  },
+  {
+    path: "/p/perso.soniae",
+    title: "Progetto perso",
+    openedAt: "2026-10-01T10:00:00Z",
+    exists: false,
+  },
+];
+
+function resetStores() {
+  useProjectStore.setState({
+    booted: false,
+    project: null,
+    recent: [],
+    error: null,
+    pendingCreate: null,
+    busy: false,
+    generation: 0,
+  });
+  useSceneStore.getState().reset();
+  useTreeStore.getState().reset();
+  useUiStore.setState({ focusMode: false, navigatorOpen: true, inspectorOpen: true });
+}
+
+beforeEach(() => {
+  resetBackend();
+  resetStores();
+  window.location.hash = "";
+  ProjectService.ListRecentProjects.mockResolvedValue(RECENT);
+});
+
+describe("start screen", () => {
+  it("lists recent projects with title, path and date", async () => {
+    render(<App />);
+    expect(await screen.findByText("Il romanzo")).toBeInTheDocument();
+    expect(screen.getByText("/p/romanzo.soniae")).toBeInTheDocument();
+    expect(screen.getByText(/20 novembre 2026/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Nuovo progetto" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apri progetto" })).toBeInTheDocument();
   });
 
-  it("shows backend info returned by PingService.Ping", async () => {
-    ping.mockResolvedValue({
-      app: "Soniae",
-      version: "0.1.0",
-      goVersion: "go1.27.4",
-      platform: "darwin/arm64",
-      time: "2026-11-28T12:00:00Z",
-    });
-
+  it("flags a missing file, blocks it and lets the user remove it", async () => {
     render(<App />);
+    expect(await screen.findByText(/File non trovato/)).toBeInTheDocument();
+    expect(screen.getByText("Progetto perso").closest('[role="button"]')).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
 
-    expect(await screen.findByText(/Backend pronto: Soniae 0\.1\.0/)).toBeInTheDocument();
-    expect(ping).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: /Rimuovi «Progetto perso»/ }));
+    expect(ProjectService.RemoveRecentProject).toHaveBeenCalledWith("/p/perso.soniae");
+    await waitFor(() => expect(screen.queryByText("Progetto perso")).not.toBeInTheDocument());
   });
 
-  it("shows the error and retries", async () => {
-    ping.mockRejectedValueOnce(new Error("boom")).mockResolvedValue({
-      app: "Soniae",
-      version: "0.1.0",
-      goVersion: "go1.27.4",
-      platform: "darwin/arm64",
-      time: "2026-11-28T12:00:00Z",
-    });
-
+  it("shows a hint when there are no recent projects", async () => {
+    ProjectService.ListRecentProjects.mockResolvedValue(null);
     render(<App />);
+    expect(await screen.findByText("Nessun progetto recente.")).toBeInTheDocument();
+  });
 
-    expect(await screen.findByText(/Backend non raggiungibile: boom/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Riprova" }));
-    await waitFor(() => expect(screen.getByText(/Backend pronto/)).toBeInTheDocument());
+  it("opens a recent project on click and shows the three-panel studio", async () => {
+    ProjectService.OpenProject.mockResolvedValue({ title: "Il romanzo" });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /Il romanzo/ }));
+
+    expect(ProjectService.OpenProject).toHaveBeenCalledWith("/p/romanzo.soniae");
+    expect(
+      await screen.findByRole("heading", { name: "Il romanzo", level: 1 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Navigator" })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Editor" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Inspector" })).toBeInTheDocument();
+    await waitFor(() => expect(ProjectService.GetTree).toHaveBeenCalled());
+  });
+
+  it("«Apri progetto» uses the native dialog; a canceled dialog does nothing", async () => {
+    ProjectService.ChooseProjectToOpen.mockResolvedValueOnce("");
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Apri progetto" }));
+    expect(ProjectService.OpenProject).not.toHaveBeenCalled();
+
+    ProjectService.ChooseProjectToOpen.mockResolvedValueOnce("/p/altro.soniae");
+    ProjectService.OpenProject.mockResolvedValue({ title: "Altro" });
+    await userEvent.click(screen.getByRole("button", { name: "Apri progetto" }));
+    expect(await screen.findByRole("heading", { name: "Altro", level: 1 })).toBeInTheDocument();
+  });
+
+  it("«Nuovo progetto»: native dialog, then a dialog for the title, then CreateProject", async () => {
+    ProjectService.ChooseProjectToCreate.mockResolvedValue("/p/Nuovo.soniae");
+    ProjectService.CreateProject.mockResolvedValue({ title: "Titolo scelto" });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Nuovo progetto" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Nuovo progetto" });
+    const field = within(dialog).getByLabelText("Titolo del progetto");
+    expect(field).toHaveValue("Nuovo");
+    await userEvent.clear(field);
+    expect(within(dialog).getByRole("button", { name: "Crea" })).toBeDisabled();
+    await userEvent.type(field, "Titolo scelto");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Crea" }));
+
+    expect(ProjectService.CreateProject).toHaveBeenCalledWith("/p/Nuovo.soniae", "Titolo scelto");
+    expect(
+      await screen.findByRole("heading", { name: "Titolo scelto", level: 1 }),
+    ).toBeInTheDocument();
+  });
+
+  it("«Annulla» on the title dialog creates nothing", async () => {
+    ProjectService.ChooseProjectToCreate.mockResolvedValue("/p/Nuovo.soniae");
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Nuovo progetto" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Annulla" }));
+    expect(ProjectService.CreateProject).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it.each([
+    ["project_locked", /già aperto/],
+    ["newer_schema", /versione più recente/],
+    ["not_found", /non trovato/],
+  ])("shows an Italian message for %s", async (code, pattern) => {
+    ProjectService.OpenProject.mockRejectedValue(appError(code));
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /Il romanzo/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(pattern);
+    // Still on the start screen, with the list refreshed.
+    expect(screen.getByRole("button", { name: "Nuovo progetto" })).toBeInTheDocument();
+  });
+
+  it("goes back to the start screen when the project is closed", async () => {
+    ProjectService.OpenProject.mockResolvedValue({ title: "Il romanzo" });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /Il romanzo/ }));
+    await screen.findByRole("heading", { name: "Il romanzo", level: 1 });
+
+    emit(EVENTS.projectChanged, { open: false, path: "", title: "" });
+    expect(await screen.findByRole("button", { name: "Nuovo progetto" })).toBeInTheDocument();
+    expect(useTreeStore.getState().tree).toEqual([]);
+  });
+});
+
+describe("studio", () => {
+  async function openStudio() {
+    ProjectService.GetProjectMeta.mockResolvedValue({ title: "Aperto" });
+    render(<App />);
+    await screen.findByRole("heading", { name: "Aperto", level: 1 });
+  }
+
+  it("opens the Model Matrix window and reports failures", async () => {
+    await openStudio();
+    await userEvent.click(screen.getByRole("button", { name: "Model Matrix" }));
+    expect(AppService.OpenModelMatrix).toHaveBeenCalled();
+
+    AppService.OpenModelMatrix.mockRejectedValueOnce(appError("internal"));
+    await userEvent.click(screen.getByRole("button", { name: "Model Matrix" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Errore interno/);
+  });
+
+  it("focus mode hides Navigator and Inspector, and the panels can be collapsed", async () => {
+    await openStudio();
+    await userEvent.click(screen.getByRole("button", { name: "Focus" }));
+    expect(screen.queryByRole("navigation", { name: "Navigator" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Inspector" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Esci da Focus" }));
+    expect(screen.getByRole("navigation", { name: "Navigator" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Nascondi Inspector" }));
+    expect(screen.queryByRole("complementary", { name: "Inspector" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Mostra Inspector" }));
+    expect(screen.getByRole("complementary", { name: "Inspector" })).toBeInTheDocument();
+  });
+});
+
+describe("routing", () => {
+  it("renders the Model Matrix placeholder at #/matrix, without touching projects", async () => {
+    window.location.hash = "#/matrix";
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Model Matrix" })).toBeInTheDocument();
+    expect(ProjectService.GetProjectMeta).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,124 @@
+/**
+ * Test doubles for the Go bindings and the push events. Each test file wires
+ * them in with:
+ *
+ *   vi.mock("<path>/bindings/github.com/efremropelato/soniae/internal/services",
+ *     async () => (await import("<path>/test/backend")).servicesModule);
+ *   vi.mock("<path>/lib/events", async (orig) => ({
+ *     ...(await orig<typeof import("<path>/lib/events")>()),
+ *     onEvent: (await import("<path>/test/backend")).onEvent,
+ *   }));
+ */
+import { vi } from "vitest";
+import type { Draft, Node, Scene, TreeNode } from "../lib/backend";
+
+export const ProjectService = {
+  GetProjectMeta: vi.fn(),
+  ListRecentProjects: vi.fn(),
+  RemoveRecentProject: vi.fn(),
+  ChooseProjectToOpen: vi.fn(),
+  ChooseProjectToCreate: vi.fn(),
+  OpenProject: vi.fn(),
+  CreateProject: vi.fn(),
+  CloseProject: vi.fn(),
+  GetTree: vi.fn(),
+  CreateNode: vi.fn(),
+  UpdateNode: vi.fn(),
+  MoveNode: vi.fn(),
+  DeleteNode: vi.fn(),
+  GetScene: vi.fn(),
+  SaveDraft: vi.fn(),
+  SnapshotScene: vi.fn(),
+};
+
+export const AppService = {
+  FlushDone: vi.fn(),
+  OpenModelMatrix: vi.fn(),
+};
+
+export const servicesModule = {
+  ProjectService,
+  AppService,
+  ProviderService: {},
+  StudioService: {},
+};
+
+/** A rejection shaped like the RuntimeError of the real bindings. */
+export function appError(code: string, message = code, extra: Record<string, unknown> = {}) {
+  return Object.assign(new Error(message), { cause: { code, message, ...extra } });
+}
+
+type Handler = (data: never) => void;
+const handlers = new Map<string, Set<Handler>>();
+
+/** Replacement of lib/events onEvent: registers in a local map, returns the unsubscribe. */
+export function onEvent(name: string, handler: Handler): () => void {
+  let set = handlers.get(name);
+  if (!set) handlers.set(name, (set = new Set()));
+  set.add(handler);
+  return () => {
+    set.delete(handler);
+  };
+}
+
+/** Delivers a simulated event to every current subscriber. */
+export function emit(name: string, data: unknown): void {
+  for (const h of [...(handlers.get(name) ?? [])]) (h as (d: unknown) => void)(data);
+}
+
+export function listenerCount(name: string): number {
+  return handlers.get(name)?.size ?? 0;
+}
+
+/** Resets every mock to a quiet default: no project open, empty lists. */
+export function resetBackend(): void {
+  handlers.clear();
+  for (const fn of [...Object.values(ProjectService), ...Object.values(AppService)]) fn.mockReset();
+  ProjectService.GetProjectMeta.mockRejectedValue(appError("no_project_open"));
+  ProjectService.ListRecentProjects.mockResolvedValue([]);
+  ProjectService.RemoveRecentProject.mockResolvedValue(undefined);
+  ProjectService.CloseProject.mockResolvedValue(undefined);
+  ProjectService.GetTree.mockResolvedValue([]);
+  AppService.FlushDone.mockResolvedValue(undefined);
+  AppService.OpenModelMatrix.mockResolvedValue(undefined);
+}
+
+export function node(over: Partial<Node> & { id: string }): Node {
+  return {
+    parentId: null,
+    type: "scene" as Node["type"],
+    sortOrder: 1024,
+    title: over.id,
+    beatPrompt: "",
+    summary: "",
+    status: "draft" as Node["status"],
+    activeRevisionId: null,
+    wordCount: 0,
+    ...over,
+  };
+}
+
+export function treeNode(
+  over: Partial<TreeNode> & { id: string },
+  children: TreeNode[] = [],
+): TreeNode {
+  return { ...node(over), children };
+}
+
+export function draft(sceneId: string, contentMd: string, draftVersion = 1): Draft {
+  return {
+    sceneId,
+    contentMd,
+    baseRevisionId: null,
+    draftVersion,
+    updatedAt: "2026-11-28T10:00:00Z",
+  };
+}
+
+export function scene(id: string, contentMd: string, draftVersion = 1): Scene {
+  return {
+    node: node({ id, title: `Scena ${id}` }),
+    draft: draft(id, contentMd, draftVersion),
+    bibleIds: null,
+  };
+}
