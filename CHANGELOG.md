@@ -6,6 +6,15 @@ Tutte le modifiche rilevanti di Soniae sono registrate qui. Il formato segue [Ke
 
 ### Aggiunto
 
+- **M4, interfaccia editoriale (MVP).** Soniae ora si usa dall'interfaccia: si crea un progetto, si scrive, si genera con un modello locale e si accetta il testo. Le voci seguenti riguardano l'interfaccia.
+- Schermata iniziale con «Nuovo progetto», «Apri» e l'elenco dei progetti recenti. Una finestra principale con tre pannelli: Navigator (atti, capitoli e scene, con creazione, rinomina, spostamento e stato), editor e Inspector.
+- Editor Milkdown per la prosa con salvataggio automatico dopo 3 secondi di inattività, indicatore «Salvato», «Salva versione» e modalità Focus. Se la bozza è cambiata altrove, Soniae mostra il testo locale e quello salvato e lascia scegliere, senza sovrascrivere in silenzio.
+- Inspector della scena: beat, schede della Story Bible collegate, stato e elenco delle revisioni (Umano, AI). Vista della Story Bible con schede e relazioni, e vista del progetto con metadati e impostazioni di pipeline.
+- Generazione dall'editor: «Genera» avvia il Writer, il testo arriva in streaming in una vista «Proposta AI» e la tua bozza resta in sola lettura finché non scegli «Accetta proposta» o «Scarta». «Stop» interrompe, «Rigenera» ripete. Il testo dell'autore non viene mai sovrascritto: accettare crea una nuova versione. Se la scena è cambiata nel frattempo, la proposta non si può accettare e te lo dice. Il diff a blocchi non c'è ancora.
+- Model Matrix, in una finestra separata (menu Finestra, Cmd/Ctrl+Maiusc+M): provider con preset (per esempio Ollama), chiavi API nel portachiavi, «Scopri modelli», «Prova connessione» con il tempo al primo token e assegnazione dei modelli ai ruoli, con lo sforzo di ragionamento. Le modifiche si vedono subito nella finestra principale.
+- Menu nativo in italiano (File, Modifica, Vista, Finestra) con le scorciatoie per nuovo progetto, apertura, salvataggio della versione e modalità Focus. Lo sfondo delle finestre segue il tema chiaro o scuro del sistema.
+- Uscita senza perdere testo: prima di chiudere, Soniae salva la bozza. Se non ci riesce, l'app resta aperta e chiede «Esci comunque» o «Annulla». Anche aprire un altro progetto o chiuderlo con modifiche non salvate in un modulo chiede conferma. Se la finestra viene ricaricata, il progetto aperto e le generazioni in corso sono ripristinati.
+- La verifica dell'MVP con un modello locale è descritta in `docs/verifica-mvp.md`; la misura di avvio e memoria di M4 è in `docs/baseline-prestazioni.md`.
 - **M3, pipeline Writer (solo backend).** Il Writer genera una scena in streaming con un modello locale o OpenAI-compatible. L'interfaccia non c'è ancora: arriva con le prossime milestone. Le voci seguenti riguardano la generazione.
 - Si può avviare la generazione di una scena (modalità Writer), seguirla in streaming, annullarla e consultare i lavori in corso e quelli appena conclusi. Le modalità con Reviewer e Auto-Refine non sono ancora disponibili e rispondono con un errore chiaro.
 - Prima di generare, Soniae salva una versione del testo dell'autore. Il testo generato diventa una nuova revisione, non attiva: non sostituisce mai la bozza. Se il modello si ferma per il limite di token, la revisione è segnalata come troncata.
@@ -37,6 +46,10 @@ Tutte le modifiche rilevanti di Soniae sono registrate qui. Il formato segue [Ke
 
 ### Corretto
 
+- I testi generati da modelli che separano i paragrafi con un solo a capo non perdono più i paragrafi nella proposta né dopo l'accettazione.
+- Se salvare la bozza fallisce all'uscita, l'app non si chiude più perdendo il testo: resta aperta e lascia scegliere.
+- Ricaricare la finestra, chiudere il progetto o uscire con un modulo modificato e non salvato (metadati, impostazioni, Story Bible, Provider) non scarta più le modifiche in silenzio.
+- La conferma «Provider salvato» non sparisce più subito, l'elenco delle revisioni si aggiorna durante la generazione e il titolo della scena non è più troncato dai badge.
 - Se l'autore salva mentre una generazione sta partendo, Soniae ricarica il contesto una volta e, se la bozza cambia ancora, ferma il lavoro con `draft_conflict` prima di chiamare il modello: il prompt e la base del diff descrivono sempre lo stesso testo.
 - Il testo del manoscritto nel prompt del Writer è racchiuso in tag espliciti e il modello è istruito a trattarlo come dati, non come istruzioni.
 - Eliminando un provider o cambiandone la chiave, Soniae scarta il driver in cache: la nuova chiave vale subito.

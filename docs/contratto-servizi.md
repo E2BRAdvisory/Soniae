@@ -1,6 +1,6 @@
 # Contratto dei servizi Go per il frontend
 
-Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M3**: ProjectService (M1), ProviderService (M2) e StudioService (M3, solo modalità Writer) sono reali.
+Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M4**: ProjectService (M1, con `GetOpenProject`), ProviderService (M2), StudioService (M3, solo modalità Writer) e AppService (M4, finestre e uscita) sono reali.
 
 I binding sono generati con `task gen` in `frontend/src/bindings/github.com/efremropelato/soniae/internal/` e non si modificano a mano. Per i tipi e la loro documentazione la fonte è `domain/models.ts` e `services/models.ts` in quella cartella; i commenti vengono dal codice Go.
 
@@ -15,7 +15,7 @@ Ogni metodo restituisce una `CancellablePromise`. Il contesto Go (`ctx`) non com
 
 ## ProjectService
 
-Tutti i metodi, salvo ciclo di vita, dialog e progetti recenti, richiedono un progetto aperto: altrimenti errore `no_project_open`. Sorgente: `internal/services/project_service.go`.
+Tutti i metodi, salvo ciclo di vita, dialog, progetti recenti e `GetOpenProject`, richiedono un progetto aperto: altrimenti errore `no_project_open`. Sorgente: `internal/services/project_service.go`.
 
 ### Ciclo di vita e dialog
 
@@ -26,6 +26,7 @@ Tutti i metodi, salvo ciclo di vita, dialog e progetti recenti, richiedono un pr
 | `CreateProject` | `path: string, title: string` | `ProjectMeta` | Crea e apre il file; aggiunge `.soniae` se manca; chiude il progetto precedente. La cartella deve esistere; il file non deve esistere. |
 | `OpenProject` | `path: string` | `ProjectMeta` | Apre un `.soniae` esistente (con migrazione) e chiude il precedente. Se l'apertura fallisce, il progetto corrente resta aperto. |
 | `CloseProject` | nessuno | `void` | Esegue il checkpoint e chiude. Idempotente. |
+| `GetOpenProject` | nessuno | `OpenProjectInfo \| null` | Il progetto aperto, `{ path, title }`, oppure `null` se non ce n'è uno: non è un errore, a differenza di `GetProjectMeta`. Serve a ripristinare lo stato dopo un ricaricamento della WebView. |
 | `SaveProjectCopy` | `path: string` | `void` | Copia consistente del progetto aperto (`VACUUM INTO`). La destinazione non deve esistere. |
 | `ListRecentProjects` | nessuno | `RecentProject[] \| null` | Fino a 10, il più recente per primo. Non richiede un progetto aperto. |
 | `RemoveRecentProject` | `path: string` | `void` | Rimuove la voce; un percorso non in elenco non è un errore. |
@@ -155,6 +156,16 @@ Attenzione ai tempi:
 - Gli eventi di un job possono arrivare **prima** che `RunScenePipeline` restituisca il `jobID` (la goroutine parte subito). Associarli alla scena tramite `sceneId`, oppure bufferizzare gli eventi di `jobId` sconosciuti finché il `jobID` arriva.
 - Quando arriva l'evento finale (`completed` o `error`) il job è già concluso: `GetJob` e un nuovo `RunScenePipeline` sulla stessa scena funzionano subito.
 
+## AppService
+
+Sorgente: `internal/services/app_service.go`. Operazioni a livello di finestra; la logica sta nello `Shell`, che non è un servizio Wails. Decisione in [ADR 0013](adr/0013-eventi-applicativi-menu-chiusura.md).
+
+| Metodo | Parametri | Ritorno | Note |
+| --- | --- | --- | --- |
+| `OpenModelMatrix` | nessuno | `void` | Apre la finestra Model Matrix (`/#/matrix`) o la porta in primo piano. Chiusa, la finestra è distrutta e la chiamata successiva la ricrea. |
+| `FlushDone` | `token: string, saved: boolean` | `void` | Risposta a `soniae:app:flush`. `saved=true`: l'app può chiudersi. `saved=false`: l'uscita è annullata e l'app resta aperta. Un token sconosciuto o scaduto è ignorato. |
+| `QuitWithoutSaving` | nessuno | `void` | Esce senza un nuovo flush: la scelta «Esci comunque» dopo un salvataggio fallito. Il progetto è comunque chiuso (checkpoint, job annullati). |
+
 ## Errori
 
 Un metodo che fallisce rifiuta la promise con un `RuntimeError` di `@wailsio/runtime`. Il dettaglio sta in `err.cause`, un oggetto `{ code, message }`. La UI decide in base a `code`, mai al testo di `message`.
@@ -209,6 +220,25 @@ Dal backend verso React, con nomi e payload fissi (`internal/services/events.go`
 
 Un job annullato con `CancelJob` (o dalla chiusura del progetto) termina con `soniae:pipeline:error` con `code` `"canceled"`: va trattato come chiusura normale, senza avviso di errore. Un job terminato bene chiude con `soniae:pipeline:stage` a `completed`.
 
+### Eventi applicativi (M4)
+
+Dichiarati in `internal/services/events.go` e registrati come gli altri ([ADR 0011](adr/0011-contratto-eventi-tipizzato.md)). Le azioni del menu sono in `MENU_ACTIONS` di `frontend/src/lib/events.ts`.
+
+| Evento | Payload | Quando |
+| --- | --- | --- |
+| `soniae:app:flush` | `AppFlushEvent` `{ token }` | L'app sta per chiudersi (chiusura della finestra principale, Cmd+Q, voce «Esci»). Salvare ciò che è in sospeso e rispondere con `AppService.FlushDone(token, saved)` **entro 3 s**: dopo, il backend considera il frontend assente e chiude. |
+| `soniae:menu` | `MenuEvent` `{ action }` | Voce del menu nativo: `new_project`, `open_project`, `close_project`, `save_version`, `toggle_focus`. «Model Matrix» è gestita da Go e non arriva. |
+| `soniae:config:changed` | `ConfigChangedEvent` `{}` | Dopo ogni modifica riuscita di provider, chiavi API o matrice dei ruoli. |
+| `soniae:project:changed` | `ProjectChangedEvent` `{ open, path, title }` | Dopo creazione, apertura, chiusura del progetto e cambio di titolo. `path` e `title` sono vuoti se `open` è `false`. |
+
+Regole d'uso:
+
+- Risponde a `soniae:app:flush` **solo** la Main Studio Window, perché è l'unica con l'editor. La Model Matrix non ascolta né `flush` né `menu`: ascolta solo `soniae:config:changed`, per ricaricare provider e ruoli. Una sua risposta anticipata farebbe chiudere l'app prima del salvataggio della bozza.
+- `saved=true` solo se bozza, beat e moduli sono davvero salvati. Se il salvataggio non riesce, risponde `saved=false` e mostra «Esci comunque» / «Annulla». Non aspettare l'autore: il backend dà solo 3 s (il frontend risponde da sé dopo 2,5 s).
+- Senza un progetto aperto il backend non emette `soniae:app:flush`.
+- Un'azione di menu che cambia progetto salva prima la bozza.
+
+Avvio e ricaricamento della WebView: la Main Studio Window chiama `GetOpenProject` e, se c'è un progetto, `StudioService.ListJobs` per ricostruire i job in corso e le proposte completate non ancora risolte; senza progetto carica i recenti.
 Stato attuale (M3): la pipeline emette `stage` (`assembling`, `writing`, `completed`), `chunk` ed eventualmente `error`. `iteration` vale sempre 0. `soniae:reviewer:report` e le fasi `reviewing` e `refining` non vengono ancora emessi. Gli eventi di un job possono arrivare prima che `RunScenePipeline` restituisca il `jobID` (vedi «StudioService»).
 
 ## Note sul generatore di binding
@@ -245,7 +275,7 @@ Stato attuale (M3): la pipeline emette `stage` (`assembling`, `writing`, `comple
 
 - `ChooseProjectToOpen` e `ChooseProjectToCreate` restituiscono `""` se l'utente annulla: non è un errore, la UI deve semplicemente non fare nulla. Il percorso scelto si passa poi a `OpenProject` o `CreateProject`.
 - Aprire o creare un progetto aggiunge una voce ai recenti (`recent.json`, in `os.UserConfigDir()/Soniae`) e cambiare il titolo la aggiorna. Alla schermata iniziale: `ListRecentProjects`, e per le voci con `exists: false` proporre `RemoveRecentProject`.
-- Un solo progetto aperto alla volta: `OpenProject` e `CreateProject` chiudono il precedente. All'uscita dall'app il progetto viene chiuso con il checkpoint del WAL (`ServiceShutdown`).
+- Un solo progetto aperto alla volta: `OpenProject` e `CreateProject` chiudono il precedente. All'uscita dall'app il progetto viene chiuso con il checkpoint del WAL (`ServiceShutdown`); prima, l'handshake di chiusura chiede al frontend di salvare (vedi «Eventi applicativi»).
 - Se il file è aperto da un altro processo, `OpenProject` risponde `project_locked`: spiegare che il progetto è già aperto.
 
 ### Segreti

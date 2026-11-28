@@ -2,7 +2,7 @@
 
 Studio editoriale desktop **local-first** per scrivere opere narrative lunghe orchestrando più LLM, locali o cloud con chiavi proprie (BYOK), nei ruoli di **Writer**, **Reviewer** e **Summarizer**.
 
-> Stato: **M3 completata (pipeline Writer).** Il backend genera una scena in streaming con un modello locale o OpenAI-compatible, salva il risultato come revisione AI senza toccare la bozza dell'autore e adatta il contesto alla finestra del modello. Crea e apre i progetti `.soniae`, gestisce albero, scene, revisioni, Story Bible e ricerca, registra i provider e conserva le chiavi nel keyring di sistema. Anthropic e Gemini sono registrabili ma non ancora collegabili; Reviewer e Auto-Refine non sono ancora disponibili. Manca ancora l'interfaccia editoriale, che arriverà con le prossime milestone.
+> Stato: **M4 completata (frontend MVP): l'MVP è utilizzabile.** Crei un progetto `.soniae`, scrivi le scene in un editor Markdown con salvataggio automatico, generi con un modello locale (o OpenAI-compatible) e accetti il testo: la proposta AI arriva in streaming, non tocca mai la tua bozza e diventa una nuova revisione. Albero, Story Bible, Inspector e Model Matrix sono nell'interfaccia (la ricerca full-text esiste nel backend, la sua interfaccia arriva con M6); le chiavi API stanno nel keyring di sistema. Non ancora disponibili: Reviewer e Auto-Refine, il diff a blocchi, i provider Anthropic e Gemini (registrabili ma non collegabili). Vedi [la verifica dell'MVP](docs/verifica-mvp.md).
 
 ## Requisiti
 
@@ -22,6 +22,17 @@ task package   # pacchetto distribuibile (su macOS: bin/soniae.app)
 ```
 
 `task --list` elenca tutti i comandi.
+
+## Primi passi
+
+1. Avvia l'app: `task dev` (o apri il pacchetto di `task package`). Serve un modello locale, per esempio con [Ollama](https://ollama.com) in esecuzione.
+2. Apri la **Model Matrix** (menu Finestra, Cmd/Ctrl+Maiusc+M). Aggiungi un provider con il preset **Ollama** e premi «Scopri modelli».
+3. Assegna un modello al ruolo **Writer**. Per i modelli locali con thinking imposta lo «Sforzo di ragionamento» a `none`.
+4. Nella finestra principale scegli **Nuovo progetto** (anche dal menu File) e dai un titolo.
+5. Crea un atto, un capitolo e una scena dal Navigator.
+6. Nell'Inspector scrivi il **beat** della scena: ciò che deve accadere.
+7. Premi **Genera**: la proposta arriva in streaming e la tua bozza resta in sola lettura. Puoi fermarla con «Stop» o ripetere con «Rigenera».
+8. Premi **Accetta proposta** per portarla nell'editor (la tua versione precedente resta tra le revisioni) oppure «Scarta».
 
 ## Provider e chiavi API
 
@@ -58,3 +69,4 @@ Context/              specifica e diagramma di riferimento (sola lettura)
 - [Contratto dei servizi per il frontend](docs/contratto-servizi.md)
 - [Changelog](CHANGELOG.md)
 - [Baseline delle prestazioni](docs/baseline-prestazioni.md)
+- [Verifica dell'MVP](docs/verifica-mvp.md)
