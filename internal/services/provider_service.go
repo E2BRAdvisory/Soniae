@@ -2,170 +2,325 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"net/url"
 	"strings"
-	"sync"
+	"time"
 
+	"github.com/efremropelato/soniae/internal/appconfig"
 	"github.com/efremropelato/soniae/internal/domain"
+	"github.com/efremropelato/soniae/internal/keyring"
+	"github.com/efremropelato/soniae/internal/llm"
+)
+
+const (
+	discoverTimeout = 20 * time.Second
+	testTimeout     = 60 * time.Second
 )
 
 // ProviderService manages LLM providers, their API keys and the role matrix.
-//
-// M1.1: in-memory stub with fake data. The real implementation (M2) keeps
-// the configuration in the app config file and the keys in the OS keyring
-// (ADR 0006). API keys never enter this struct: SetAPIKey only records
-// that one exists.
+// The configuration lives in config.json (ADR 0006) and the API keys in the
+// OS keyring: a key never enters this struct's state, logs, errors or the
+// values returned to the frontend.
 type ProviderService struct {
-	mu        sync.Mutex
-	providers []domain.ProviderConfig
-	matrix    domain.RoleMatrix
+	cfg      *appconfig.ConfigStore
+	secrets  keyring.Secrets
+	registry *llm.Registry
+	// configErr is the error Load reported at startup (ErrConfigReset).
+	configErr error
 }
 
-// NewProviderService returns a stub seeded with a local Ollama provider.
-func NewProviderService() *ProviderService {
-	seed := domain.ProviderConfig{
-		ID:      domain.NewID(),
-		Name:    "Ollama locale",
-		Kind:    domain.ProviderOpenAICompatible,
-		BaseURL: "http://localhost:11434/v1",
+// ProviderOption customizes a ProviderService at construction. Dependencies
+// are passed through options so that no exported method has a non-serializable
+// type (every exported method becomes a binding).
+type ProviderOption func(*ProviderService)
+
+// WithConfigError records the error returned when the config store was
+// opened, so GetConfigWarnings can tell the user that it was reset.
+func WithConfigError(err error) ProviderOption {
+	return func(s *ProviderService) { s.configErr = err }
+}
+
+// NewProviderService builds the service on the shared config store, keyring
+// and LLM registry. NewRegistry builds a registry consistent with them.
+func NewProviderService(cfg *appconfig.ConfigStore, secrets keyring.Secrets, registry *llm.Registry, opts ...ProviderOption) *ProviderService {
+	s := &ProviderService{cfg: cfg, secrets: secrets, registry: registry}
+	for _, o := range opts {
+		o(s)
 	}
-	m := domain.DefaultRoleMatrix()
-	for _, p := range []*domain.RoleProfile{&m.Writer, &m.Reviewer, &m.Summarizer} {
-		p.ProviderID = seed.ID
-		p.Model = "llama3.1:8b"
+	return s
+}
+
+// registryKeys adapts keyring.Secrets to llm.KeySource: an absent key is
+// reported with the llm sentinel, which the registry treats as an empty key.
+type registryKeys struct{ secrets keyring.Secrets }
+
+func (k registryKeys) Get(providerID string) (string, error) {
+	v, err := k.secrets.Get(providerID)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return "", llm.ErrKeyNotFound
 	}
-	return &ProviderService{providers: []domain.ProviderConfig{seed}, matrix: m}
+	return v, err
+}
+
+// NewRegistry builds the llm.Registry on the config store and the keyring.
+// StudioService reuses the same instance (M3).
+func NewRegistry(cfg *appconfig.ConfigStore, secrets keyring.Secrets, opts ...llm.RegistryOption) *llm.Registry {
+	return llm.NewRegistry(cfg, registryKeys{secrets}, opts...)
+}
+
+func invalid(format string, args ...any) error {
+	return toAppError(fmt.Errorf("%w: %s", domain.ErrInvalidInput, fmt.Sprintf(format, args...)))
+}
+
+func providerNotFound(id string) error {
+	return toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, id))
+}
+
+// hasKey reports whether the keyring holds a key. A keyring failure counts
+// as "no key": it must not make the provider list fail.
+func (s *ProviderService) hasKey(id string) bool {
+	_, err := s.secrets.Get(id)
+	return err == nil
+}
+
+func (s *ProviderService) toConfig(e appconfig.ProviderEntry) domain.ProviderConfig {
+	return domain.ProviderConfig{ID: e.ID, Name: e.Name, Kind: e.Kind, BaseURL: e.BaseURL, HasAPIKey: s.hasKey(e.ID)}
 }
 
 // ListProviders returns the configured providers.
 func (s *ProviderService) ListProviders(_ context.Context) ([]domain.ProviderConfig, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]domain.ProviderConfig, len(s.providers))
-	copy(out, s.providers)
+	entries := s.cfg.Get().Providers
+	out := make([]domain.ProviderConfig, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, s.toConfig(e))
+	}
 	return out, nil
 }
 
-// SaveProvider creates (empty ID) or updates a provider. HasAPIKey in the
-// input is ignored: it only changes through SetAPIKey.
-func (s *ProviderService) SaveProvider(_ context.Context, in domain.ProviderConfig) (domain.ProviderConfig, error) {
-	in.Name = strings.TrimSpace(in.Name)
-	in.BaseURL = strings.TrimSpace(in.BaseURL)
-	if in.Name == "" || in.BaseURL == "" || !in.Kind.Valid() {
-		return domain.ProviderConfig{}, toAppError(fmt.Errorf("%w: provider needs a name, a base URL and a valid kind", domain.ErrInvalidInput))
+// normalizeBaseURL checks that u is an absolute http(s) URL without
+// credentials, query or fragment, and removes the trailing slash.
+func normalizeBaseURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", errors.New("base URL must be an absolute http or https URL")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if in.ID == "" {
-		in.ID = domain.NewID()
-		in.HasAPIKey = false
-		s.providers = append(s.providers, in)
-		return in, nil
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Contains(raw, "?") || strings.Contains(raw, "#") {
+		return "", errors.New("base URL must not contain credentials, a query or a fragment")
 	}
-	i := s.indexLocked(in.ID)
-	if i < 0 {
-		return domain.ProviderConfig{}, toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, in.ID))
-	}
-	in.HasAPIKey = s.providers[i].HasAPIKey
-	s.providers[i] = in
-	return in, nil
+	return strings.TrimRight(raw, "/"), nil
 }
 
-// DeleteProvider removes a provider; roles that used it are left unassigned.
-func (s *ProviderService) DeleteProvider(_ context.Context, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	i := s.indexLocked(id)
-	if i < 0 {
-		return toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, id))
+// SaveProvider creates (empty ID) or updates a provider. HasAPIKey in the
+// input is ignored: it only changes through SetAPIKey. Anthropic and Gemini
+// providers can be saved, but connection tests and discovery answer
+// unsupported_kind until their drivers exist (M7).
+func (s *ProviderService) SaveProvider(_ context.Context, in domain.ProviderConfig) (domain.ProviderConfig, error) {
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return domain.ProviderConfig{}, invalid("provider name is required")
 	}
-	s.providers = append(s.providers[:i], s.providers[i+1:]...)
-	for _, p := range []*domain.RoleProfile{&s.matrix.Writer, &s.matrix.Reviewer, &s.matrix.Summarizer} {
-		if p.ProviderID == id {
-			p.ProviderID, p.Model = "", ""
+	if !in.Kind.Valid() {
+		return domain.ProviderConfig{}, invalid("unknown provider kind")
+	}
+	base, err := normalizeBaseURL(in.BaseURL)
+	if err != nil {
+		return domain.ProviderConfig{}, invalid("%v", err)
+	}
+	entry := appconfig.ProviderEntry{ID: in.ID, Name: name, Kind: in.Kind, BaseURL: base}
+	create := entry.ID == ""
+	if create {
+		entry.ID = domain.NewID()
+	}
+	err = s.cfg.Update(func(c *appconfig.Config) error {
+		for i := range c.Providers {
+			if c.Providers[i].ID == entry.ID {
+				if create {
+					return fmt.Errorf("provider ID collision")
+				}
+				c.Providers[i] = entry
+				return nil
+			}
+		}
+		if !create {
+			return fmt.Errorf("%w: provider %s", domain.ErrNotFound, entry.ID)
+		}
+		c.Providers = append(c.Providers, entry)
+		return nil
+	})
+	if err != nil {
+		return domain.ProviderConfig{}, toAppError(err)
+	}
+	return s.toConfig(entry), nil
+}
+
+// DeleteProvider removes a provider and its API key; roles that used it are
+// left unassigned.
+func (s *ProviderService) DeleteProvider(_ context.Context, id string) error {
+	err := s.cfg.Update(func(c *appconfig.Config) error {
+		idx := -1
+		for i, p := range c.Providers {
+			if p.ID == id {
+				idx = i
+			}
+		}
+		if idx < 0 {
+			return fmt.Errorf("%w: provider %s", domain.ErrNotFound, id)
+		}
+		c.Providers = append(c.Providers[:idx], c.Providers[idx+1:]...)
+		for _, p := range []*domain.RoleProfile{&c.RoleMatrix.Writer, &c.RoleMatrix.Reviewer, &c.RoleMatrix.Summarizer} {
+			if p.ProviderID == id {
+				p.ProviderID, p.Model = "", ""
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return toAppError(err)
+	}
+	// The provider is already gone: an unavailable keyring must not turn
+	// the deletion into a failure, but the leftover is worth a log line.
+	if err := s.secrets.Delete(id); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		slog.Warn("could not remove the API key of a deleted provider", "provider", id, "err", err)
+	}
+	return nil
+}
+
+// SetAPIKey stores the API key of a provider in the OS keyring. An empty
+// key removes it. The key is never logged, returned or echoed in errors.
+func (s *ProviderService) SetAPIKey(_ context.Context, providerID, key string) error {
+	if _, ok := s.cfg.Provider(providerID); !ok {
+		return providerNotFound(providerID)
+	}
+	var err error
+	if strings.TrimSpace(key) == "" {
+		err = s.secrets.Delete(providerID)
+		if errors.Is(err, keyring.ErrNotFound) {
+			err = nil
+		}
+	} else {
+		err = s.secrets.Set(providerID, key)
+	}
+	return toAppError(err)
+}
+
+// DiscoverModels lists the models a provider offers.
+func (s *ProviderService) DiscoverModels(ctx context.Context, providerID string) ([]domain.ModelInfo, error) {
+	drv, err := s.registry.ForProvider(providerID)
+	if err != nil {
+		return nil, toAppError(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, discoverTimeout)
+	defer cancel()
+	models, err := drv.Models(ctx)
+	if err != nil {
+		return nil, toAppError(err)
+	}
+	return models, nil
+}
+
+// TestConnection checks that a provider answers with a minimal completion.
+// An empty model falls back to the model of the first role assigned to the
+// provider, then to the first discovered model. Provider failures come back
+// inside ConnectionTest.Error; the error return is for invalid input, an
+// unknown provider, an unsupported kind or an unusable keyring.
+func (s *ProviderService) TestConnection(ctx context.Context, providerID, model string) (domain.ConnectionTest, error) {
+	drv, err := s.registry.ForProvider(providerID)
+	if err != nil {
+		return domain.ConnectionTest{}, toAppError(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	defer cancel()
+	model = strings.TrimSpace(model)
+	if model == "" {
+		model = s.roleModel(providerID)
+	}
+	if model == "" {
+		models, err := drv.Models(ctx)
+		if err != nil {
+			return domain.ConnectionTest{Error: toAppError(err).Error()}, nil
+		}
+		if len(models) == 0 {
+			return domain.ConnectionTest{}, invalid("no model available: specify one")
+		}
+		model = models[0].ID
+	}
+	ct, err := drv.Ping(ctx, model)
+	if err != nil {
+		return domain.ConnectionTest{}, toAppError(err)
+	}
+	return ct, nil
+}
+
+// roleModel returns the model of the first role bound to the provider.
+func (s *ProviderService) roleModel(providerID string) string {
+	m := s.cfg.RoleMatrix()
+	for _, p := range []domain.RoleProfile{m.Writer, m.Reviewer, m.Summarizer} {
+		if p.ProviderID == providerID && p.Model != "" {
+			return p.Model
 		}
 	}
-	return nil
-}
-
-// SetAPIKey stores the API key of a provider in the OS keyring (stub: stores
-// nothing). An empty key removes it. The key is never logged, returned or
-// echoed in errors.
-func (s *ProviderService) SetAPIKey(_ context.Context, providerID, key string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	i := s.indexLocked(providerID)
-	if i < 0 {
-		return toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, providerID))
-	}
-	s.providers[i].HasAPIKey = strings.TrimSpace(key) != ""
-	return nil
-}
-
-// DiscoverModels lists the models a provider offers (stub: fixed list).
-func (s *ProviderService) DiscoverModels(_ context.Context, providerID string) ([]domain.ModelInfo, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.indexLocked(providerID) < 0 {
-		return nil, toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, providerID))
-	}
-	return []domain.ModelInfo{
-		{ID: "llama3.1:8b", ContextWindow: 131072},
-		{ID: "qwen2.5:14b", ContextWindow: 32768},
-		{ID: "mistral-nemo:12b", ContextWindow: 128000},
-	}, nil
-}
-
-// TestConnection checks that a provider answers (stub: always succeeds).
-func (s *ProviderService) TestConnection(_ context.Context, providerID string) (domain.ConnectionTest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.indexLocked(providerID) < 0 {
-		return domain.ConnectionTest{}, toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, providerID))
-	}
-	return domain.ConnectionTest{OK: true, TTFTMs: 312}, nil
+	return ""
 }
 
 // GetRoleMatrix returns the profile of every role.
 func (s *ProviderService) GetRoleMatrix(_ context.Context) (domain.RoleMatrix, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return cloneMatrix(s.matrix), nil
+	return s.cfg.RoleMatrix(), nil
 }
 
 // SetRoleMatrix validates and stores the role matrix. Roles are forced to
 // their slot (Writer slot is always RoleWriter, and so on).
 func (s *ProviderService) SetRoleMatrix(_ context.Context, m domain.RoleMatrix) (domain.RoleMatrix, error) {
 	m.Writer.Role, m.Reviewer.Role, m.Summarizer.Role = domain.RoleWriter, domain.RoleReviewer, domain.RoleSummarizer
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	cfg := s.cfg.Get()
+	known := make(map[string]struct{}, len(cfg.Providers))
+	for _, p := range cfg.Providers {
+		known[p.ID] = struct{}{}
+	}
 	for _, p := range []domain.RoleProfile{m.Writer, m.Reviewer, m.Summarizer} {
-		if p.Temperature < 0 || p.Temperature > 2 || p.MaxOutputTokens < 0 || p.ReasoningBudget < 0 || p.ContextWindow < 0 {
-			return domain.RoleMatrix{}, toAppError(fmt.Errorf("%w: %s profile has out-of-range parameters", domain.ErrInvalidInput, p.Role))
+		if p.ProviderID != "" {
+			if _, ok := known[p.ProviderID]; !ok {
+				return domain.RoleMatrix{}, providerNotFound(p.ProviderID)
+			}
+			if strings.TrimSpace(p.Model) == "" {
+				return domain.RoleMatrix{}, invalid("%s profile: a model is required when a provider is set", p.Role)
+			}
 		}
-		if p.ProviderID != "" && s.indexLocked(p.ProviderID) < 0 {
-			return domain.RoleMatrix{}, toAppError(fmt.Errorf("%w: provider %s", domain.ErrNotFound, p.ProviderID))
+		switch {
+		case p.Temperature < 0 || p.Temperature > 2:
+			return domain.RoleMatrix{}, invalid("%s profile: temperature must be between 0 and 2", p.Role)
+		case p.TopP != nil && (*p.TopP < 0 || *p.TopP > 1):
+			return domain.RoleMatrix{}, invalid("%s profile: topP must be between 0 and 1", p.Role)
+		case p.MaxOutputTokens <= 0:
+			return domain.RoleMatrix{}, invalid("%s profile: maxOutputTokens must be positive", p.Role)
+		case p.ContextWindow < 0:
+			return domain.RoleMatrix{}, invalid("%s profile: contextWindow must not be negative", p.Role)
+		case p.ReasoningBudget < 0:
+			return domain.RoleMatrix{}, invalid("%s profile: reasoningBudget must not be negative", p.Role)
 		}
 	}
-	s.matrix = cloneMatrix(m)
-	return cloneMatrix(s.matrix), nil
+	if err := s.cfg.Update(func(c *appconfig.Config) error {
+		c.RoleMatrix = m
+		return nil
+	}); err != nil {
+		return domain.RoleMatrix{}, toAppError(err)
+	}
+	return s.cfg.RoleMatrix(), nil
 }
 
-func (s *ProviderService) indexLocked(id string) int {
-	for i, p := range s.providers {
-		if p.ID == id {
-			return i
+// GetConfigWarnings returns user-facing warnings about the configuration
+// loaded at startup (Italian): currently only the reset of a damaged file.
+func (s *ProviderService) GetConfigWarnings() ([]string, error) {
+	warnings := []string{}
+	if s.configErr != nil && errors.Is(s.configErr, appconfig.ErrConfigReset) {
+		msg := "La configurazione dei provider era danneggiata ed è stata reimpostata"
+		if _, backup, ok := strings.Cut(s.configErr.Error(), "previous file kept as "); ok && strings.TrimSpace(backup) != "" {
+			msg += "; il file precedente è stato salvato come " + strings.TrimSpace(backup)
 		}
+		warnings = append(warnings, msg+".")
 	}
-	return -1
-}
-
-func cloneMatrix(m domain.RoleMatrix) domain.RoleMatrix {
-	for _, p := range []*domain.RoleProfile{&m.Writer, &m.Reviewer, &m.Summarizer} {
-		if p.TopP != nil {
-			v := *p.TopP
-			p.TopP = &v
-		}
-	}
-	return m
+	return warnings, nil
 }

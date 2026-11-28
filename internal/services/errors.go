@@ -4,8 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
+	"regexp"
+	"strconv"
 
 	"github.com/efremropelato/soniae/internal/domain"
+	"github.com/efremropelato/soniae/internal/keyring"
+	"github.com/efremropelato/soniae/internal/llm"
 	"github.com/efremropelato/soniae/internal/store"
 )
 
@@ -24,6 +29,17 @@ const (
 	CodeNewerSchema      ErrorCode = "newer_schema"
 	CodeCanceled         ErrorCode = "canceled"
 	CodeInternal         ErrorCode = "internal"
+
+	// Provider and keyring errors (M2.3).
+	CodeAuth                ErrorCode = "auth"
+	CodeRateLimited         ErrorCode = "rate_limited"
+	CodeContextLength       ErrorCode = "context_length"
+	CodeProviderBadRequest  ErrorCode = "provider_bad_request"
+	CodeProviderUnavailable ErrorCode = "provider_unavailable"
+	CodeInvalidJSON         ErrorCode = "invalid_json"
+	CodeRoleNotConfigured   ErrorCode = "role_not_configured"
+	CodeUnsupportedKind     ErrorCode = "unsupported_kind"
+	CodeKeyringUnavailable  ErrorCode = "keyring_unavailable"
 )
 
 // AppError is the error type returned by the binding methods.
@@ -34,6 +50,9 @@ const (
 type AppError struct {
 	Code    ErrorCode `json:"code"`
 	Message string    `json:"message"`
+	// RetryAfterSeconds is set on rate_limited when the provider said how
+	// long to wait.
+	RetryAfterSeconds int `json:"retryAfterSeconds,omitempty"`
 
 	// err keeps the original error for errors.Is/As in Go; it is never
 	// serialized, so no SQL or path detail can leak to the UI.
@@ -60,9 +79,34 @@ func toAppError(err error) error {
 		return ae
 	}
 	code := CodeInternal
+	retryAfter := 0
+	var apiErr *llm.APIError
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		code = CodeCanceled
+	case errors.Is(err, keyring.ErrUnavailable):
+		code = CodeKeyringUnavailable
+	case errors.Is(err, llm.ErrAuth):
+		code = CodeAuth
+	case errors.Is(err, llm.ErrRateLimited):
+		code = CodeRateLimited
+		if errors.As(err, &apiErr) && apiErr.RetryAfter > 0 {
+			retryAfter = int(math.Ceil(apiErr.RetryAfter.Seconds()))
+		}
+	case errors.Is(err, llm.ErrContextLength):
+		code = CodeContextLength
+	case errors.Is(err, llm.ErrBadRequest):
+		code = CodeProviderBadRequest
+	case errors.Is(err, llm.ErrUnavailable):
+		code = CodeProviderUnavailable
+	case errors.Is(err, llm.ErrInvalidJSON):
+		code = CodeInvalidJSON
+	case errors.Is(err, llm.ErrRoleNotConfigured):
+		code = CodeRoleNotConfigured
+	case errors.Is(err, llm.ErrUnsupportedKind):
+		code = CodeUnsupportedKind
+	case errors.Is(err, llm.ErrProviderNotFound):
+		code = CodeNotFound
 	case errors.Is(err, domain.ErrNoProjectOpen):
 		code = CodeNoProjectOpen
 	case errors.Is(err, domain.ErrProjectLocked):
@@ -85,6 +129,52 @@ func toAppError(err error) error {
 		msg = internalMessage
 	case CodeCanceled:
 		msg = "operation canceled"
+	case CodeAuth, CodeRateLimited, CodeContextLength, CodeProviderBadRequest, CodeProviderUnavailable,
+		CodeInvalidJSON, CodeRoleNotConfigured, CodeUnsupportedKind, CodeKeyringUnavailable:
+		msg = providerMessage(code, err, apiErr)
 	}
-	return &AppError{Code: code, Message: msg, err: err}
+	return &AppError{Code: code, Message: msg, RetryAfterSeconds: retryAfter, err: err}
+}
+
+var urlRe = regexp.MustCompile(`https?://\S+`)
+
+// providerMessage builds the user-facing text of a provider or keyring error.
+// The text is fixed per code, plus the HTTP status and, for rejected
+// requests, the provider's own (already sanitized) message. Full URLs are
+// dropped because they may carry a query string, and the API key never gets
+// here: llm and keyring redact it at the source.
+func providerMessage(code ErrorCode, err error, apiErr *llm.APIError) string {
+	var base string
+	switch code {
+	case CodeAuth:
+		base = "authentication failed: check the API key"
+	case CodeRateLimited:
+		base = "the provider is rate limiting requests"
+	case CodeContextLength:
+		base = "the prompt exceeds the model context window"
+	case CodeProviderBadRequest:
+		base = "the provider rejected the request"
+	case CodeProviderUnavailable:
+		base = "the provider is unavailable"
+	case CodeInvalidJSON:
+		base = "the provider returned invalid JSON"
+	case CodeRoleNotConfigured:
+		base = "role not configured: assign a provider and a model"
+	case CodeUnsupportedKind:
+		base = "this provider kind is not supported yet"
+	case CodeKeyringUnavailable:
+		return "the system keyring is unavailable"
+	}
+	if apiErr == nil {
+		errors.As(err, &apiErr)
+	}
+	if apiErr != nil {
+		if apiErr.Status > 0 {
+			base += " (HTTP " + strconv.Itoa(apiErr.Status) + ")"
+		}
+		if code == CodeProviderBadRequest && apiErr.Message != "" {
+			base += ": " + urlRe.ReplaceAllString(apiErr.Message, "[url]")
+		}
+	}
+	return base
 }

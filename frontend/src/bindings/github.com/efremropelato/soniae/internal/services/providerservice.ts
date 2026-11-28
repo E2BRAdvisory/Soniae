@@ -3,11 +3,9 @@
 
 /**
  * ProviderService manages LLM providers, their API keys and the role matrix.
- * 
- * M1.1: in-memory stub with fake data. The real implementation (M2) keeps
- * the configuration in the app config file and the keys in the OS keyring
- * (ADR 0006). API keys never enter this struct: SetAPIKey only records
- * that one exists.
+ * The configuration lives in config.json (ADR 0006) and the API keys in the
+ * OS keyring: a key never enters this struct's state, logs, errors or the
+ * values returned to the frontend.
  * @module
  */
 
@@ -20,17 +18,26 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as domain$0 from "../domain/models.js";
 
 /**
- * DeleteProvider removes a provider; roles that used it are left unassigned.
+ * DeleteProvider removes a provider and its API key; roles that used it are
+ * left unassigned.
  */
 export function DeleteProvider(id: string): $CancellablePromise<void> {
     return $Call.ByID(3883819296, id);
 }
 
 /**
- * DiscoverModels lists the models a provider offers (stub: fixed list).
+ * DiscoverModels lists the models a provider offers.
  */
 export function DiscoverModels(providerID: string): $CancellablePromise<domain$0.ModelInfo[] | null> {
     return $Call.ByID(3995269503, providerID);
+}
+
+/**
+ * GetConfigWarnings returns user-facing warnings about the configuration
+ * loaded at startup (Italian): currently only the reset of a damaged file.
+ */
+export function GetConfigWarnings(): $CancellablePromise<string[] | null> {
+    return $Call.ByID(3699616097);
 }
 
 /**
@@ -49,16 +56,17 @@ export function ListProviders(): $CancellablePromise<domain$0.ProviderConfig[] |
 
 /**
  * SaveProvider creates (empty ID) or updates a provider. HasAPIKey in the
- * input is ignored: it only changes through SetAPIKey.
+ * input is ignored: it only changes through SetAPIKey. Anthropic and Gemini
+ * providers can be saved, but connection tests and discovery answer
+ * unsupported_kind until their drivers exist (M7).
  */
 export function SaveProvider($in: domain$0.ProviderConfig): $CancellablePromise<domain$0.ProviderConfig> {
     return $Call.ByID(233320474, $in);
 }
 
 /**
- * SetAPIKey stores the API key of a provider in the OS keyring (stub: stores
- * nothing). An empty key removes it. The key is never logged, returned or
- * echoed in errors.
+ * SetAPIKey stores the API key of a provider in the OS keyring. An empty
+ * key removes it. The key is never logged, returned or echoed in errors.
  */
 export function SetAPIKey(providerID: string, key: string): $CancellablePromise<void> {
     return $Call.ByID(1297361161, providerID, key);
@@ -73,8 +81,12 @@ export function SetRoleMatrix(m: domain$0.RoleMatrix): $CancellablePromise<domai
 }
 
 /**
- * TestConnection checks that a provider answers (stub: always succeeds).
+ * TestConnection checks that a provider answers with a minimal completion.
+ * An empty model falls back to the model of the first role assigned to the
+ * provider, then to the first discovered model. Provider failures come back
+ * inside ConnectionTest.Error; the error return is for invalid input, an
+ * unknown provider, an unsupported kind or an unusable keyring.
  */
-export function TestConnection(providerID: string): $CancellablePromise<domain$0.ConnectionTest> {
-    return $Call.ByID(457330770, providerID);
+export function TestConnection(providerID: string, model: string): $CancellablePromise<domain$0.ConnectionTest> {
+    return $Call.ByID(457330770, providerID, model);
 }

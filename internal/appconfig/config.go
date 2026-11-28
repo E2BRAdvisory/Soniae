@@ -200,6 +200,25 @@ func (s *ConfigStore) Get() Config {
 	return s.cfg.clone()
 }
 
+// Provider returns the provider with the given ID as a domain value. The
+// API key lives in the keyring, so HasAPIKey is always false here. Together
+// with RoleMatrix it makes ConfigStore an llm.ConfigSource.
+func (s *ConfigStore) Provider(id string) (domain.ProviderConfig, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.cfg.Providers {
+		if p.ID == id {
+			return domain.ProviderConfig{ID: p.ID, Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL}, true
+		}
+	}
+	return domain.ProviderConfig{}, false
+}
+
+// RoleMatrix returns a copy of the current role matrix.
+func (s *ConfigStore) RoleMatrix() domain.RoleMatrix {
+	return s.Get().RoleMatrix
+}
+
 // Update applies fn to a copy of the configuration, validates and saves it.
 // On any error the stored configuration is left unchanged.
 func (s *ConfigStore) Update(fn func(*Config) error) error {

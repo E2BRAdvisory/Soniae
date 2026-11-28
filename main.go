@@ -5,10 +5,13 @@ package main
 
 import (
 	"embed"
+	"errors"
 	"log"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/efremropelato/soniae/internal/appconfig"
+	"github.com/efremropelato/soniae/internal/keyring"
 	"github.com/efremropelato/soniae/internal/services"
 )
 
@@ -23,6 +26,20 @@ const appID = "com.efremropelato.soniae"
 
 func main() {
 	var mainWindow *application.WebviewWindow
+
+	// Shared, created once: the config store (config.json), the OS keyring
+	// and the LLM registry that resolves roles into drivers. StudioService
+	// receives the registry in M3.
+	cfgDir, err := appconfig.DefaultDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfgStore, cfgErr := appconfig.NewConfigStore(cfgDir)
+	if cfgErr != nil && !errors.Is(cfgErr, appconfig.ErrConfigReset) {
+		log.Fatal(cfgErr)
+	}
+	secrets := keyring.NewOS()
+	registry := services.NewRegistry(cfgStore, secrets)
 
 	// The Wails app that emits events exists only after application.New, so
 	// the studio service gets a lazy emitter that is pointed at the app
@@ -39,7 +56,7 @@ func main() {
 		Services: []application.Service{
 			application.NewService(services.NewPingService()),
 			application.NewService(project),
-			application.NewService(services.NewProviderService()),
+			application.NewService(services.NewProviderService(cfgStore, secrets, registry, services.WithConfigError(cfgErr))),
 			application.NewService(studio),
 		},
 		Assets: application.AssetOptions{
