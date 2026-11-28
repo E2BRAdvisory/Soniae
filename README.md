@@ -2,7 +2,7 @@
 
 Studio editoriale desktop **local-first** per scrivere opere narrative lunghe orchestrando più LLM, locali o cloud con chiavi proprie (BYOK), nei ruoli di **Writer**, **Reviewer** e **Summarizer**.
 
-> Stato: **M0, fondamenta.** L'app si avvia e verifica il collegamento con il backend; le funzioni editoriali arrivano dalle prossime milestone.
+> Stato: **M1 completata (dominio e store).** Il backend crea e apre i progetti `.soniae` e gestisce albero, scene, revisioni, Story Bible e ricerca; i provider e la pipeline sono ancora segnaposto. L'interfaccia editoriale non esiste ancora e arriverà con le prossime milestone.
 
 ## Requisiti
 
@@ -28,7 +28,8 @@ task package   # pacchetto distribuibile (su macOS: bin/soniae.app)
 main.go               avvio dell'applicazione Wails, finestre e servizi
 internal/domain       modello di dominio
 internal/services     API esposta al frontend (binding TypeScript generati)
-internal/store        persistenza SQLite del file .soniae
+internal/store        persistenza SQLite del file .soniae, con migrazioni e FTS5
+internal/appconfig    configurazione dell'app fuori dal progetto (progetti recenti)
 frontend/             React 19 + TypeScript + Vite + MUI
 frontend/src/bindings binding generati con "task gen" (non si modificano a mano)
 build/                configurazione e asset di packaging per macOS, Windows e Linux
@@ -40,4 +41,6 @@ Context/              specifica e diagramma di riferimento (sola lettura)
 
 - [Specifica](Context/Specifiche.md)
 - [Decisioni architetturali (ADR)](docs/adr/README.md)
+- [Contratto dei servizi per il frontend](docs/contratto-servizi.md)
+- [Changelog](CHANGELOG.md)
 - [Baseline delle prestazioni](docs/baseline-prestazioni.md)

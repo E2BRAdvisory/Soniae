@@ -2,7 +2,7 @@
 
 | Campo | Valore |
 | --- | --- |
-| Stato | Accettata (verificata dagli spike M0) |
+| Stato | Accettata |
 | Data | 2026-11-28 |
 | Requisiti interessati | FR-01.1, TR-03, NFR (resilienza) |
 | Devia dalla specifica? | Sì: TR-03 (WAL) e FR-01.1 (file unico) vanno conciliati |
@@ -15,7 +15,10 @@ La modalità WAL crea i file `-wal` e `-shm` accanto al progetto, in conflitto c
 
 - Ogni connessione imposta `PRAGMA locking_mode=EXCLUSIVE` **prima** di `PRAGMA journal_mode=WAL`. Così non nasce il file `-shm` e il lock tra processi è quello nativo di SQLite.
 - Il lock esclusivo è della connessione: serve `db.SetMaxOpenConns(1)`.
-- Checkpoint dopo ogni revisione e `PRAGMA wal_checkpoint(TRUNCATE)` alla chiusura (la parte del checkpoint dopo ogni revisione è una proposta, non ancora implementata).
+- I pragma e il lock sono applicati da un hook su **ogni** connessione del driver privato `soniae-sqlite` (`connectionHook` in `internal/store/store.go`): `locking_mode=EXCLUSIVE`, `foreign_keys=ON`, `busy_timeout=0`, poi `BEGIN IMMEDIATE`/`COMMIT` per prendere subito il lock. Una connessione che non ottiene il lock non si apre.
+- Le query girano su un contesto staccato dalla cancellazione (`context.WithoutCancel`) una volta avviate; un contesto già annullato fallisce subito, senza toccare la connessione.
+- Il file porta `application_id` `SONI` (0x534F4E49), con cui `Open` riconosce un progetto Soniae, e `user_version` come versione dello schema (migrazioni in `internal/store/migrate.go`).
+- `PRAGMA wal_checkpoint(TRUNCATE)` alla chiusura (`Store.Close`). Il checkpoint dopo ogni revisione era una proposta e **non è implementato**: oggi non esiste.
 - App a istanza singola con `SingleInstance` di Wails; un progetto aperto per istanza.
 - «Salva copia» usa `VACUUM INTO`.
 
@@ -27,9 +30,14 @@ La modalità WAL crea i file `-wal` e `-shm` accanto al progetto, in conflitto c
 
 ## Conseguenze
 
+- Il motivo dell'hook: nella review di M1 è emerso un rilievo alto. Con `modernc.org/sqlite` una query interrotta dalla cancellazione del contesto fa restituire `driver.ErrBadConn` e `database/sql` scarta la connessione; la nuova nasceva senza `foreign_keys` e senza lock. Con l'hook ogni connessione nasce configurata, e con il contesto staccato una scrittura avviata non viene più abbandonata a metà.
 - Un solo processo alla volta apre il file, anche per strumenti esterni (per esempio un client SQLite) mentre l'app è aperta.
 - Dopo la chiusura pulita restano solo i dati nel `.soniae`.
 - Un arresto anomalo può lasciare un file `-wal`, recuperato alla riapertura.
+
+## Implementazione (M1)
+
+Implementata in `internal/store/store.go` (`connectionHook`, `connect`, `Close`, `SaveCopy`). `ProjectService.ServiceShutdown` chiude il progetto all'uscita. I test sono in `internal/store/store_test.go`, in particolare `TestCancelledContextKeepsConnectionSetup` e `TestEveryPoolConnectionIsConfigured`.
 
 ## Verifica (spike M0)
 

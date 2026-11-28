@@ -2,7 +2,7 @@
 
 | Campo | Valore |
 | --- | --- |
-| Stato | Proposta (il solo tokenizer FTS5 è verificato dallo spike) |
+| Stato | Accettata |
 | Data | 2026-11-28 |
 | Requisiti interessati | TR-03, TR-05, FR-01.2, FR-01.3, FR-04.1 |
 | Devia dalla specifica? | Sì: estende TR-03 |
@@ -29,8 +29,21 @@ TR-03 non copre impostazioni di progetto, report di review, consumo di token (TR
 
 ## Conseguenze
 
-- Tutte queste tabelle entrano nella migrazione 0001 (M1) e nessuna esiste ancora, tranne la prova di FTS5.
+- Tutte queste tabelle sono nella migrazione 0001 (`internal/store/migrations/0001_init.sql`), implementata in M1.
+- Le API dello store per `revision_reviews`, `llm_usage` e `project_settings.role_overrides_json` non esistono ancora: le tabelle sono pronte, la scrittura arriva con la pipeline (M3) e la configurazione dei ruoli (M2).
 - `manuscript_fts` resta autonoma e va aggiornata dallo store nella stessa transazione.
+
+## Aggiunte rispetto al testo originale (M1)
+
+La migrazione 0001 va oltre quanto elencato sopra:
+
+- **CHECK** sui valori: `category` della Bible (`character`, `location`, `lore`, `timeline`), `node_type` (`act`, `chapter`, `scene`), `author_type` (`human`, `writer_ai`, `refine_ai`), `status` (solo le scene: le scene hanno uno dei quattro stati, atti e capitoli `NULL`), gerarchia (`parent_id` nullo se e solo se è un atto), `details_json` che deve essere un oggetto JSON valido, intervalli di `project_settings` (soglia 0-10, cicli 0-3), titolo del progetto non vuoto.
+- **Indice unico** `project_meta_single_row` su `((1))`: `project_meta` ha una sola riga.
+- **Trigger** `scene_revisions_no_update`: un UPDATE su `scene_revisions` fallisce (`scene_revisions is immutable`), a garanzia dell'invariante human-in-the-loop. La colonna `review_report_json` resta per conformità a TR-03 e non viene mai scritta.
+- `llm_usage.scene_id` è `ON DELETE SET NULL`: cancellare una scena non cancella il consumo di token già registrato.
+- **Timestamp UTC a larghezza fissa** (`2006-01-02T15:04:05.000000000Z`, scritti dallo store): l'ordine lessicografico del testo coincide con quello cronologico.
+- `project_settings.role_overrides_json`, colonna riservata agli override per progetto di ADR 0006, per ora inutilizzata.
+- `schema_migrations` e `PRAGMA user_version` restano allineati.
 
 ## Verifica (spike M0)
 
