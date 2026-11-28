@@ -130,6 +130,14 @@ func TestApplyProfile(t *testing.T) {
 	if len(req.Messages) != 1 || req.ReasoningEffort != "" {
 		t.Errorf("no prompt/no budget: %+v", req)
 	}
+	// An explicit effort wins over the budget, "none" included.
+	for _, eff := range []string{"none", "high"} {
+		req = Request{}
+		ApplyProfile(&req, domain.RoleProfile{Model: "m", ReasoningBudget: 100, ReasoningEffort: eff})
+		if req.ReasoningEffort != eff {
+			t.Errorf("effort %q -> %q", eff, req.ReasoningEffort)
+		}
+	}
 	for b, want := range map[int]string{0: "", 1: "low", 2048: "low", 2049: "medium", 8192: "medium", 8193: "high"} {
 		if got := effortFromBudget(b); got != want {
 			t.Errorf("budget %d = %q, want %q", b, got, want)

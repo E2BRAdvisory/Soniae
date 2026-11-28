@@ -164,6 +164,22 @@ func TestDefaultRoleMatrix(t *testing.T) {
 	}
 }
 
+func TestValidReasoningEffort(t *testing.T) {
+	for _, e := range []string{"", "none", "minimal", "low", "medium", "high"} {
+		if !ValidReasoningEffort(e) {
+			t.Errorf("%q should be valid", e)
+		}
+	}
+	for _, e := range []string{"None", "extreme", " low"} {
+		if ValidReasoningEffort(e) {
+			t.Errorf("%q should be invalid", e)
+		}
+	}
+	if DefaultRoleMatrix().Writer.ReasoningEffort != "" {
+		t.Error("default effort must be empty")
+	}
+}
+
 func TestRevisionSummary(t *testing.T) {
 	r := Revision{ID: "r", SceneID: "s", VersionNum: 2, ContentMD: "x"}
 	if s := r.Summary(); s.ID != "r" || s.VersionNum != 2 {

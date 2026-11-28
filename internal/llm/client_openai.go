@@ -160,6 +160,7 @@ type oaStreamChunk struct {
 			ReasoningContent string `json:"reasoning_content"`
 			Reasoning        string `json:"reasoning"`
 		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *oaUsage        `json:"usage"`
 	Error json.RawMessage `json:"error"`
@@ -172,6 +173,7 @@ type oaCompletion struct {
 			ReasoningContent string `json:"reasoning_content"`
 			Reasoning        string `json:"reasoning"`
 		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *oaUsage        `json:"usage"`
 	Error json.RawMessage `json:"error"`
@@ -183,6 +185,7 @@ type oaCompletion struct {
 type adaptation struct {
 	maxCompletionTokens bool // send max_completion_tokens instead of max_tokens
 	noTemperature       bool // leave temperature out
+	noReasoningEffort   bool // leave reasoning_effort out
 }
 
 func (c *OpenAI) adaptationFor(model string) adaptation {
@@ -226,6 +229,25 @@ func rejectsParam(err error, param string, hints ...string) bool {
 	return false
 }
 
+// rejectsReasoningEffort reports whether err is a 400/422 complaining about
+// the reasoning_effort parameter or its value.
+func rejectsReasoningEffort(err error) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) || (ae.Status != http.StatusBadRequest && ae.Status != http.StatusUnprocessableEntity) {
+		return false
+	}
+	text := strings.ToLower(ae.Message + " " + ae.Code)
+	if !strings.Contains(text, "reasoning_effort") && !strings.Contains(text, "reasoning effort") {
+		return false
+	}
+	for _, k := range []string{"unsupported", "not supported", "does not support", "unknown", "unrecognized", "invalid", "supported values", "not allowed", "must be one of"} {
+		if strings.Contains(text, k) {
+			return true
+		}
+	}
+	return false
+}
+
 // chatBody builds a streaming chat request.
 func (c *OpenAI) chatBody(req Request, ad adaptation) map[string]any {
 	m := map[string]any{
@@ -247,7 +269,7 @@ func (c *OpenAI) chatBody(req Request, ad adaptation) map[string]any {
 			m["max_tokens"] = req.MaxTokens
 		}
 	}
-	if req.ReasoningEffort != "" {
+	if req.ReasoningEffort != "" && !ad.noReasoningEffort {
 		m["reasoning_effort"] = req.ReasoningEffort
 	}
 	if len(req.Stop) > 0 {
@@ -259,11 +281,11 @@ func (c *OpenAI) chatBody(req Request, ad adaptation) map[string]any {
 // open sends the streaming chat request. Newer OpenAI models reject max_tokens
 // (they want max_completion_tokens) or any temperature other than the default:
 // on such a 400 the request is repeated once per parameter with the
-// substitution, which is remembered per model so later calls skip the
+// substitution (or, for reasoning_effort, the omission), which is remembered per model so later calls skip the
 // round-trip.
 func (c *OpenAI) open(ctx context.Context, req Request, mutate func(map[string]any)) (*http.Response, error) {
 	var lastErr error
-	for range 3 {
+	for range 4 {
 		ad := c.adaptationFor(req.Model)
 		body := c.chatBody(req, ad)
 		if mutate != nil {
@@ -284,6 +306,8 @@ func (c *OpenAI) open(ctx context.Context, req Request, mutate func(map[string]a
 			c.adaptModel(req.Model, func(a *adaptation) { a.maxCompletionTokens = true })
 		case !req.OmitTemperature && !ad.noTemperature && rejectsParam(err, "temperature"):
 			c.adaptModel(req.Model, func(a *adaptation) { a.noTemperature = true })
+		case req.ReasoningEffort != "" && !ad.noReasoningEffort && rejectsReasoningEffort(err):
+			c.adaptModel(req.Model, func(a *adaptation) { a.noReasoningEffort = true })
 		default:
 			return nil, err
 		}
@@ -390,10 +414,13 @@ func (c *OpenAI) stream(ctx context.Context, req Request, mutate func(map[string
 
 		br := bufio.NewReaderSize(resp.Body, 32<<10)
 		var (
-			tp    thinkParser
-			usage *Usage
-			ttft  time.Duration
-			first = true
+			tp         thinkParser
+			usage      *Usage
+			ttft       time.Duration
+			first      = true
+			finishWhy  string
+			sawText    bool
+			sawThought bool
 		)
 		emit := func(text, reasoning string) bool {
 			if text == "" && reasoning == "" {
@@ -403,15 +430,23 @@ func (c *OpenAI) stream(ctx context.Context, req Request, mutate func(map[string
 				ttft = time.Since(start)
 				first = false
 			}
+			sawText = sawText || strings.TrimSpace(text) != ""
+			sawThought = sawThought || reasoning != ""
 			return yield(Chunk{Delta: text, ReasoningDelta: reasoning}, nil)
 		}
 		finish := func() {
 			if text, think := tp.flush(); !emit(text, think) {
 				return
 			}
+			if finishWhy == "length" && !sawText && sawThought {
+				yield(Chunk{}, &APIError{Kind: ErrReasoningExhausted})
+				return
+			}
 			if usage != nil {
 				usage.TTFT = ttft
-				yield(Chunk{Usage: usage}, nil)
+			}
+			if usage != nil || finishWhy != "" {
+				yield(Chunk{Usage: usage, FinishReason: finishWhy}, nil)
 			}
 		}
 
@@ -438,6 +473,9 @@ func (c *OpenAI) stream(ctx context.Context, req Request, mutate func(map[string
 				text, think := tp.feed(ch.Message.Content)
 				reasoning := ch.Message.ReasoningContent + ch.Message.Reasoning + think
 				got = got || ch.Message.Content != "" || reasoning != ""
+				if ch.FinishReason != "" {
+					finishWhy = ch.FinishReason
+				}
 				if !emit(text, reasoning) {
 					return
 				}
@@ -491,6 +529,9 @@ func (c *OpenAI) stream(ctx context.Context, req Request, mutate func(map[string
 			for _, ch := range pc.Choices {
 				text, think := tp.feed(ch.Delta.Content)
 				reasoning := ch.Delta.ReasoningContent + ch.Delta.Reasoning + think
+				if ch.FinishReason != "" {
+					finishWhy = ch.FinishReason
+				}
 				if !emit(text, reasoning) {
 					return
 				}

@@ -37,7 +37,8 @@ type Request struct {
 	OmitTemperature bool
 	TopP            *float64
 	MaxTokens       int
-	// ReasoningEffort is "", "low", "medium" or "high".
+	// ReasoningEffort is "" (provider default, not sent), "none", "minimal",
+	// "low", "medium" or "high".
 	ReasoningEffort string
 	Stop            []string
 }
@@ -52,12 +53,14 @@ type Usage struct {
 	TTFT time.Duration
 }
 
-// Chunk is one streamed fragment. Usage is set only on the last chunk, and
-// only when the provider reports it.
+// Chunk is one streamed fragment. Usage and FinishReason are set only on the
+// last chunk, and only when the provider reports them. FinishReason "length"
+// with a non-empty text means the output was truncated by the token limit.
 type Chunk struct {
 	Delta          string
 	ReasoningDelta string
 	Usage          *Usage
+	FinishReason   string
 }
 
 // JSONSchema constrains the output of GenerateJSON.
@@ -85,16 +88,19 @@ type Provider interface {
 // Sentinel error kinds. Errors returned by drivers are *APIError values that
 // satisfy errors.Is against one of these.
 var (
-	ErrAuth              = errors.New("authentication failed")
-	ErrRateLimited       = errors.New("rate limited")
-	ErrContextLength     = errors.New("context length exceeded")
-	ErrBadRequest        = errors.New("bad request")
-	ErrUnavailable       = errors.New("provider unavailable")
-	ErrInvalidJSON       = errors.New("provider returned invalid JSON")
-	ErrEmptyResponse     = errors.New("provider returned an empty response")
-	ErrRoleNotConfigured = errors.New("role not configured")
-	ErrProviderNotFound  = errors.New("provider not found")
-	ErrUnsupportedKind   = errors.New("provider kind not supported yet")
+	ErrAuth          = errors.New("authentication failed")
+	ErrRateLimited   = errors.New("rate limited")
+	ErrContextLength = errors.New("context length exceeded")
+	ErrBadRequest    = errors.New("bad request")
+	ErrUnavailable   = errors.New("provider unavailable")
+	ErrInvalidJSON   = errors.New("provider returned invalid JSON")
+	ErrEmptyResponse = errors.New("provider returned an empty response")
+	// ErrReasoningExhausted: the model spent every output token on reasoning
+	// and produced no text.
+	ErrReasoningExhausted = errors.New("the reasoning used up all the output tokens: raise MaxOutputTokens or set reasoningEffort to \"none\"")
+	ErrRoleNotConfigured  = errors.New("role not configured")
+	ErrProviderNotFound   = errors.New("provider not found")
+	ErrUnsupportedKind    = errors.New("provider kind not supported yet")
 	// ErrKeyNotFound may be returned by a KeySource for an absent key; the
 	// registry treats it as an empty key.
 	ErrKeyNotFound = errors.New("api key not found")

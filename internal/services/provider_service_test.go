@@ -17,6 +17,7 @@ import (
 	"github.com/efremropelato/soniae/internal/appconfig"
 	"github.com/efremropelato/soniae/internal/domain"
 	"github.com/efremropelato/soniae/internal/keyring"
+	"github.com/efremropelato/soniae/internal/llm"
 )
 
 const testSecret = "sk-SECRET-1234567890"
@@ -484,6 +485,7 @@ func TestRoleMatrix(t *testing.T) {
 		"topP low":          func(m *domain.RoleMatrix) { v := -1.0; m.Reviewer.TopP = &v },
 		"max tokens zero":   func(m *domain.RoleMatrix) { m.Reviewer.MaxOutputTokens = 0 },
 		"context negative":  func(m *domain.RoleMatrix) { m.Reviewer.ContextWindow = -1 },
+		"effort invalid":    func(m *domain.RoleMatrix) { m.Reviewer.ReasoningEffort = "extreme" },
 		"budget negative":   func(m *domain.RoleMatrix) { m.Reviewer.ReasoningBudget = -1 },
 		"provider no model": func(m *domain.RoleMatrix) { m.Reviewer.ProviderID, m.Reviewer.Model = p.ID, "" },
 	}
@@ -502,6 +504,14 @@ func TestRoleMatrix(t *testing.T) {
 	wantCode(t, err, CodeNotFound)
 	if after, _ := f.svc.GetRoleMatrix(ctx); after.Writer.Model != "m1" || after.Reviewer.Temperature != 0.15 {
 		t.Errorf("a rejected matrix changed the stored one: %+v", after)
+	}
+}
+
+func TestReasoningExhaustedMapsToStableCode(t *testing.T) {
+	err := toAppError(&llm.APIError{Kind: llm.ErrReasoningExhausted})
+	wantCode(t, err, CodeReasoningExhausted)
+	if codeOf(t, err) != "reasoning_exhausted" || !strings.Contains(err.Error(), "reasoning") {
+		t.Errorf("err = %v", err)
 	}
 }
 

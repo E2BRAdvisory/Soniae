@@ -37,6 +37,7 @@ const (
 	CodeProviderBadRequest  ErrorCode = "provider_bad_request"
 	CodeProviderUnavailable ErrorCode = "provider_unavailable"
 	CodeInvalidJSON         ErrorCode = "invalid_json"
+	CodeReasoningExhausted  ErrorCode = "reasoning_exhausted"
 	CodeRoleNotConfigured   ErrorCode = "role_not_configured"
 	CodeUnsupportedKind     ErrorCode = "unsupported_kind"
 	CodeKeyringUnavailable  ErrorCode = "keyring_unavailable"
@@ -101,6 +102,8 @@ func toAppError(err error) error {
 		code = CodeProviderUnavailable
 	case errors.Is(err, llm.ErrInvalidJSON):
 		code = CodeInvalidJSON
+	case errors.Is(err, llm.ErrReasoningExhausted):
+		code = CodeReasoningExhausted
 	case errors.Is(err, llm.ErrRoleNotConfigured):
 		code = CodeRoleNotConfigured
 	case errors.Is(err, llm.ErrUnsupportedKind):
@@ -130,7 +133,7 @@ func toAppError(err error) error {
 	case CodeCanceled:
 		msg = "operation canceled"
 	case CodeAuth, CodeRateLimited, CodeContextLength, CodeProviderBadRequest, CodeProviderUnavailable,
-		CodeInvalidJSON, CodeRoleNotConfigured, CodeUnsupportedKind, CodeKeyringUnavailable:
+		CodeInvalidJSON, CodeReasoningExhausted, CodeRoleNotConfigured, CodeUnsupportedKind, CodeKeyringUnavailable:
 		msg = providerMessage(code, err, apiErr)
 	}
 	return &AppError{Code: code, Message: msg, RetryAfterSeconds: retryAfter, err: err}
@@ -158,6 +161,8 @@ func providerMessage(code ErrorCode, err error, apiErr *llm.APIError) string {
 		base = "the provider is unavailable"
 	case CodeInvalidJSON:
 		base = "the provider returned invalid JSON"
+	case CodeReasoningExhausted:
+		base = "the model's reasoning used up all the output tokens: raise the maximum output tokens or set the reasoning effort to none"
 	case CodeRoleNotConfigured:
 		base = "role not configured: assign a provider and a model"
 	case CodeUnsupportedKind:

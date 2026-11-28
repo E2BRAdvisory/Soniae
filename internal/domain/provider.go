@@ -52,7 +52,11 @@ type RoleProfile struct {
 	SystemPrompt    string   `json:"systemPrompt"`
 	// ReasoningBudget is the thinking-token budget; 0 disables thinking.
 	ReasoningBudget int `json:"reasoningBudget"`
-	ContextWindow   int `json:"contextWindow"`
+	// ReasoningEffort, when set, takes precedence over ReasoningBudget:
+	// "" leaves the provider default (nothing is sent), otherwise one of
+	// "none", "minimal", "low", "medium", "high".
+	ReasoningEffort string `json:"reasoningEffort"`
+	ContextWindow   int    `json:"contextWindow"`
 }
 
 // RoleMatrix holds the profile of every role.
@@ -70,12 +74,35 @@ const (
 )
 
 // DefaultRoleMatrix returns profiles with no provider assigned yet.
+// ReasoningEffort stays "" so no behavior is imposed on cloud providers; for
+// local thinking models (Ollama, LM Studio) "none" is usually the better
+// choice, because the reasoning can otherwise consume the whole output budget.
 func DefaultRoleMatrix() RoleMatrix {
 	return RoleMatrix{
 		Writer:     RoleProfile{Role: RoleWriter, Temperature: DefaultWriterTemperature, MaxOutputTokens: 4096, ContextWindow: 8192},
 		Reviewer:   RoleProfile{Role: RoleReviewer, Temperature: DefaultReviewerTemperature, MaxOutputTokens: 2048, ContextWindow: 8192},
 		Summarizer: RoleProfile{Role: RoleSummarizer, Temperature: DefaultSummarizerTemperature, MaxOutputTokens: 1024, ContextWindow: 8192},
 	}
+}
+
+// Reasoning effort values of RoleProfile.ReasoningEffort.
+const (
+	ReasoningDefault = ""
+	ReasoningNone    = "none"
+	ReasoningMinimal = "minimal"
+	ReasoningLow     = "low"
+	ReasoningMedium  = "medium"
+	ReasoningHigh    = "high"
+)
+
+// ValidReasoningEffort reports whether e is "" (provider default, not sent) or
+// one of the known effort values.
+func ValidReasoningEffort(e string) bool {
+	switch e {
+	case ReasoningDefault, ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh:
+		return true
+	}
+	return false
 }
 
 // ModelInfo describes a model discovered on a provider.

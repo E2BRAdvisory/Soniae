@@ -347,6 +347,8 @@ func validateRoleMatrix(m domain.RoleMatrix, providers []appconfig.ProviderEntry
 			return fmt.Errorf("%w: %s profile: maxOutputTokens must be positive", domain.ErrInvalidInput, p.Role)
 		case p.ContextWindow < 0:
 			return fmt.Errorf("%w: %s profile: contextWindow must not be negative", domain.ErrInvalidInput, p.Role)
+		case !domain.ValidReasoningEffort(p.ReasoningEffort):
+			return fmt.Errorf("%w: %s profile: reasoningEffort must be empty, none, minimal, low, medium or high", domain.ErrInvalidInput, p.Role)
 		case p.ReasoningBudget < 0:
 			return fmt.Errorf("%w: %s profile: reasoningBudget must not be negative", domain.ErrInvalidInput, p.Role)
 		}

@@ -105,15 +105,19 @@ func (r *Registry) Resolve(role domain.Role) (Provider, domain.RoleProfile, erro
 }
 
 // ApplyProfile copies the profile into req: model, sampling parameters, the
-// system prompt as first message (when set) and the reasoning effort derived
-// from the thinking budget (0 disables it; up to 2048 low, up to 8192 medium,
-// above high).
+// system prompt as first message (when set) and the reasoning effort. An
+// explicit profile ReasoningEffort wins (even "none"); otherwise it is derived
+// from the thinking budget (0 sends nothing; up to 2048 low, up to 8192
+// medium, above high).
 func ApplyProfile(req *Request, p domain.RoleProfile) {
 	req.Model = p.Model
 	req.Temperature = p.Temperature
 	req.TopP = p.TopP
 	req.MaxTokens = p.MaxOutputTokens
-	req.ReasoningEffort = effortFromBudget(p.ReasoningBudget)
+	req.ReasoningEffort = p.ReasoningEffort
+	if req.ReasoningEffort == "" {
+		req.ReasoningEffort = effortFromBudget(p.ReasoningBudget)
+	}
 	if p.SystemPrompt != "" {
 		req.Messages = append([]Message{{Role: RoleSystem, Content: p.SystemPrompt}}, req.Messages...)
 	}

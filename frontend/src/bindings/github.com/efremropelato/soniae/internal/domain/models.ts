@@ -386,6 +386,13 @@ export interface RoleProfile {
      * ReasoningBudget is the thinking-token budget; 0 disables thinking.
      */
     "reasoningBudget": number;
+
+    /**
+     * ReasoningEffort, when set, takes precedence over ReasoningBudget:
+     * "" leaves the provider default (nothing is sent), otherwise one of
+     * "none", "minimal", "low", "medium", "high".
+     */
+    "reasoningEffort": string;
     "contextWindow": number;
 }
 
