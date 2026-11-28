@@ -20,6 +20,7 @@ export type {
     PingResult,
     PipelineErrorEvent,
     PipelineStageEvent,
+    RecentProject,
     ReviewerReportEvent,
     WriterChunkEvent
 } from "./models.js";

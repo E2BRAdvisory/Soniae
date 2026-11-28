@@ -57,6 +57,17 @@ export interface PipelineStageEvent {
 }
 
 /**
+ * RecentProject is an entry of the recent projects list. Exists is false
+ * when the file is gone, so the UI can offer to remove the entry.
+ */
+export interface RecentProject {
+    "path": string;
+    "title": string;
+    "openedAt": string;
+    "exists": boolean;
+}
+
+/**
  * ReviewerReportEvent is the payload of soniae:reviewer:report.
  */
 export interface ReviewerReportEvent {

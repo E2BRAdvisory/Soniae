@@ -5,5 +5,9 @@
 // the locking and WAL strategy and ADR 0005 for the schema additions.
 package store
 
+// The blank import registers the "sqlite" driver; without it sql.Open fails
+// outside the store tests, which import it on their own.
+import _ "modernc.org/sqlite"
+
 // DriverName is the database/sql driver registered by modernc.org/sqlite.
 const DriverName = "sqlite"

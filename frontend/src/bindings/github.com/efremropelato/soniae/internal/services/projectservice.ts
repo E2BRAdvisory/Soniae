@@ -3,10 +3,10 @@
 
 /**
  * ProjectService exposes the open project: metadata, manuscript tree,
- * scenes, revisions, Story Bible and search. Every method needs an open
- * project (ErrNoProjectOpen otherwise).
- * 
- * M1.1: signatures are final, bodies are stubs until the store is wired in.
+ * scenes, revisions, Story Bible and search. It is a thin layer over
+ * internal/store; every method except the project lifecycle and the
+ * recent-projects list needs an open project (code no_project_open
+ * otherwise). Errors are *AppError values with a stable code.
  * @module
  */
 
@@ -18,8 +18,28 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as domain$0 from "../domain/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
 /**
- * CloseProject checkpoints and closes the open project.
+ * ChooseProjectToCreate shows the native save dialog, pre-filled with
+ * suggestedName. It returns "" when the user cancels.
+ */
+export function ChooseProjectToCreate(suggestedName: string): $CancellablePromise<string> {
+    return $Call.ByID(1380847917, suggestedName);
+}
+
+/**
+ * ChooseProjectToOpen shows the native open dialog filtered on *.soniae. It
+ * returns "" when the user cancels.
+ */
+export function ChooseProjectToOpen(): $CancellablePromise<string> {
+    return $Call.ByID(2972745657);
+}
+
+/**
+ * CloseProject checkpoints and closes the open project. It is idempotent.
  */
 export function CloseProject(): $CancellablePromise<void> {
     return $Call.ByID(120515427);
@@ -28,29 +48,30 @@ export function CloseProject(): $CancellablePromise<void> {
 /**
  * CreateNode adds a node at the end of its siblings.
  */
-export function CreateNode($0: domain$0.CreateNodeInput): $CancellablePromise<domain$0.Node> {
-    return $Call.ByID(1303040158, $0);
+export function CreateNode($in: domain$0.CreateNodeInput): $CancellablePromise<domain$0.Node> {
+    return $Call.ByID(1303040158, $in);
 }
 
 /**
- * CreateProject creates a new .soniae file at path and opens it.
+ * CreateProject creates a new .soniae file at path (the extension is added
+ * when missing) and opens it, closing the previous project first.
  */
-export function CreateProject($0: string, $1: string): $CancellablePromise<domain$0.ProjectMeta> {
-    return $Call.ByID(2394089539, $0, $1);
+export function CreateProject(path: string, title: string): $CancellablePromise<domain$0.ProjectMeta> {
+    return $Call.ByID(2394089539, path, title);
 }
 
 /**
  * DeleteBibleEntry deletes a Story Bible entry and its scene links.
  */
-export function DeleteBibleEntry($0: string): $CancellablePromise<void> {
-    return $Call.ByID(2335894303, $0);
+export function DeleteBibleEntry(id: string): $CancellablePromise<void> {
+    return $Call.ByID(2335894303, id);
 }
 
 /**
  * DeleteNode deletes a node and its subtree.
  */
-export function DeleteNode($0: string): $CancellablePromise<void> {
-    return $Call.ByID(4217520457, $0);
+export function DeleteNode(id: string): $CancellablePromise<void> {
+    return $Call.ByID(4217520457, id);
 }
 
 /**
@@ -70,15 +91,15 @@ export function GetProjectSettings(): $CancellablePromise<domain$0.ProjectSettin
 /**
  * GetRevision returns one revision with its content.
  */
-export function GetRevision($0: string): $CancellablePromise<domain$0.Revision> {
-    return $Call.ByID(1698689467, $0);
+export function GetRevision(id: string): $CancellablePromise<domain$0.Revision> {
+    return $Call.ByID(1698689467, id);
 }
 
 /**
  * GetScene returns the editor view of a scene.
  */
-export function GetScene($0: string): $CancellablePromise<domain$0.Scene> {
-    return $Call.ByID(598504530, $0);
+export function GetScene(id: string): $CancellablePromise<domain$0.Scene> {
+    return $Call.ByID(598504530, id);
 }
 
 /**
@@ -91,91 +112,105 @@ export function GetTree(): $CancellablePromise<domain$0.TreeNode[] | null> {
 /**
  * LinkBible links or unlinks a Bible entry to a scene (context packing).
  */
-export function LinkBible($0: string, $1: string, $2: boolean): $CancellablePromise<void> {
-    return $Call.ByID(1641078404, $0, $1, $2);
+export function LinkBible(sceneID: string, bibleID: string, linked: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1641078404, sceneID, bibleID, linked);
 }
 
 /**
  * ListBible lists Story Bible entries; an empty category means all.
  */
-export function ListBible($0: string): $CancellablePromise<domain$0.BibleEntry[] | null> {
-    return $Call.ByID(4205572528, $0);
+export function ListBible(category: string): $CancellablePromise<domain$0.BibleEntry[] | null> {
+    return $Call.ByID(4205572528, category);
+}
+
+/**
+ * ListRecentProjects returns up to 10 recent projects, most recent first.
+ */
+export function ListRecentProjects(): $CancellablePromise<$models.RecentProject[] | null> {
+    return $Call.ByID(518317683);
 }
 
 /**
  * ListRevisions lists the revisions of a scene, newest first, without content.
  */
-export function ListRevisions($0: string): $CancellablePromise<domain$0.RevisionSummary[] | null> {
-    return $Call.ByID(2266180648, $0);
+export function ListRevisions(sceneID: string): $CancellablePromise<domain$0.RevisionSummary[] | null> {
+    return $Call.ByID(2266180648, sceneID);
 }
 
 /**
  * MoveNode reparents and/or reorders a node.
  */
-export function MoveNode($0: domain$0.MoveNodeInput): $CancellablePromise<void> {
-    return $Call.ByID(3461387971, $0);
+export function MoveNode($in: domain$0.MoveNodeInput): $CancellablePromise<void> {
+    return $Call.ByID(3461387971, $in);
 }
 
 /**
- * OpenProject opens an existing .soniae file.
+ * OpenProject opens an existing .soniae file, closing the previous project.
  */
-export function OpenProject($0: string): $CancellablePromise<domain$0.ProjectMeta> {
-    return $Call.ByID(396025495, $0);
+export function OpenProject(path: string): $CancellablePromise<domain$0.ProjectMeta> {
+    return $Call.ByID(396025495, path);
+}
+
+/**
+ * RemoveRecentProject drops path from the recent projects list.
+ */
+export function RemoveRecentProject(path: string): $CancellablePromise<void> {
+    return $Call.ByID(2824247810, path);
 }
 
 /**
  * SaveBibleEntry creates (empty ID) or updates a Story Bible entry.
  */
-export function SaveBibleEntry($0: domain$0.BibleEntryInput): $CancellablePromise<domain$0.BibleEntry> {
-    return $Call.ByID(4065534721, $0);
+export function SaveBibleEntry($in: domain$0.BibleEntryInput): $CancellablePromise<domain$0.BibleEntry> {
+    return $Call.ByID(4065534721, $in);
 }
 
 /**
  * SaveDraft stores the autosaved working copy of a scene, with optimistic
  * concurrency on ExpectedVersion.
  */
-export function SaveDraft($0: domain$0.SaveDraftInput): $CancellablePromise<domain$0.Draft> {
-    return $Call.ByID(3332200910, $0);
+export function SaveDraft($in: domain$0.SaveDraftInput): $CancellablePromise<domain$0.Draft> {
+    return $Call.ByID(3332200910, $in);
 }
 
 /**
  * SaveProjectCopy writes a consistent copy of the open project to path.
  */
-export function SaveProjectCopy($0: string): $CancellablePromise<void> {
-    return $Call.ByID(767947613, $0);
+export function SaveProjectCopy(path: string): $CancellablePromise<void> {
+    return $Call.ByID(767947613, path);
 }
 
 /**
  * Search runs a full-text search over titles and scene text.
  */
-export function Search($0: string, $1: number): $CancellablePromise<domain$0.SearchHit[] | null> {
-    return $Call.ByID(1753213574, $0, $1);
+export function Search(query: string, limit: number): $CancellablePromise<domain$0.SearchHit[] | null> {
+    return $Call.ByID(1753213574, query, limit);
 }
 
 /**
  * SnapshotScene saves the current draft as a new immutable human revision.
  */
-export function SnapshotScene($0: string): $CancellablePromise<domain$0.Revision> {
-    return $Call.ByID(3103183210, $0);
+export function SnapshotScene(sceneID: string): $CancellablePromise<domain$0.Revision> {
+    return $Call.ByID(3103183210, sceneID);
 }
 
 /**
  * UpdateNode patches title, beat prompt or status of a node.
  */
-export function UpdateNode($0: domain$0.UpdateNodeInput): $CancellablePromise<domain$0.Node> {
-    return $Call.ByID(2696476591, $0);
+export function UpdateNode($in: domain$0.UpdateNodeInput): $CancellablePromise<domain$0.Node> {
+    return $Call.ByID(2696476591, $in);
 }
 
 /**
  * UpdateProjectMeta replaces the editable project metadata.
  */
-export function UpdateProjectMeta($0: domain$0.ProjectMeta): $CancellablePromise<domain$0.ProjectMeta> {
-    return $Call.ByID(1724966233, $0);
+export function UpdateProjectMeta($in: domain$0.ProjectMeta): $CancellablePromise<domain$0.ProjectMeta> {
+    return $Call.ByID(1724966233, $in);
 }
 
 /**
  * UpdateProjectSettings validates and stores the pipeline settings.
  */
-export function UpdateProjectSettings($0: domain$0.ProjectSettings): $CancellablePromise<domain$0.ProjectSettings> {
-    return $Call.ByID(2224551857, $0);
+export function UpdateProjectSettings($in: domain$0.ProjectSettings): $CancellablePromise<domain$0.ProjectSettings> {
+    return $Call.ByID(2224551857, $in);
 }

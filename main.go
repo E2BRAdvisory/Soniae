@@ -29,13 +29,16 @@ func main() {
 	// right after.
 	emitter := services.NewLazyEmitter()
 	studio := services.NewStudioService(emitter)
+	// Same cycle for the native file dialogs of the project service.
+	dialogs := services.NewLazyDialogs()
+	project := services.NewProjectService(services.WithDialogs(dialogs))
 
 	app := application.New(application.Options{
 		Name:        "Soniae",
 		Description: "Studio editoriale local-first per opere narrative con LLM",
 		Services: []application.Service{
 			application.NewService(services.NewPingService()),
-			application.NewService(services.NewProjectService()),
+			application.NewService(project),
 			application.NewService(services.NewProviderService()),
 			application.NewService(studio),
 		},
@@ -60,6 +63,7 @@ func main() {
 	})
 
 	emitter.Set(services.NewWailsEmitter(app))
+	dialogs.Set(app)
 
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             "main",
