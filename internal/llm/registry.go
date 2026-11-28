@@ -1,8 +1,11 @@
 package llm
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/efremropelato/soniae/internal/domain"
 )
@@ -22,12 +25,29 @@ type KeySource interface {
 // DriverFactory builds a driver for a provider config and its key.
 type DriverFactory func(cfg domain.ProviderConfig, apiKey string) (Provider, error)
 
-// Registry resolves roles into providers and profiles. Drivers are built on
-// every call so key changes apply at once; the default HTTP client is shared.
+// Registry resolves roles into providers and profiles. Drivers are cached per
+// provider and rebuilt when kind, base URL or API key change, so a key change
+// applies at once while per-model parameter adaptations (ADR 0012) survive
+// across requests. The default HTTP client is shared.
 type Registry struct {
 	cfg       ConfigSource
 	keys      KeySource
 	factories map[domain.ProviderKind]DriverFactory
+
+	mu      sync.Mutex
+	drivers map[string]cachedDriver // by provider ID
+}
+
+type cachedDriver struct {
+	fingerprint string
+	provider    Provider
+}
+
+// fingerprint identifies a driver configuration. The key enters only as a
+// SHA-256 digest, never in clear.
+func fingerprint(cfg domain.ProviderConfig, key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return string(cfg.Kind) + "\x00" + cfg.BaseURL + "\x00" + hex.EncodeToString(sum[:])
 }
 
 // RegistryOption customizes a Registry.
@@ -42,8 +62,9 @@ func WithFactory(kind domain.ProviderKind, f DriverFactory) RegistryOption {
 // and Gemini report ErrUnsupportedKind until their drivers exist (M7).
 func NewRegistry(cfg ConfigSource, keys KeySource, opts ...RegistryOption) *Registry {
 	r := &Registry{
-		cfg:  cfg,
-		keys: keys,
+		cfg:     cfg,
+		keys:    keys,
+		drivers: map[string]cachedDriver{},
 		factories: map[domain.ProviderKind]DriverFactory{
 			domain.ProviderOpenAICompatible: func(c domain.ProviderConfig, key string) (Provider, error) {
 				return NewOpenAI(c.BaseURL, key), nil
@@ -74,7 +95,18 @@ func (r *Registry) ForProvider(id string) (Provider, error) {
 		}
 		key = k
 	}
-	return f(cfg, key)
+	fp := fingerprint(cfg, key)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c, ok := r.drivers[id]; ok && c.fingerprint == fp {
+		return c.provider, nil
+	}
+	p, err := f(cfg, key)
+	if err != nil {
+		return nil, err
+	}
+	r.drivers[id] = cachedDriver{fingerprint: fp, provider: p}
+	return p, nil
 }
 
 // Resolve returns the driver and profile of a role.
