@@ -97,7 +97,7 @@ func TestShellShouldQuitAndFlushDone(t *testing.T) {
 		}
 		return false
 	})
-	svc.FlushDone(token)
+	svc.FlushDone(token, true)
 	em.waitFor(t, "quit", func() bool { host.mu.Lock(); defer host.mu.Unlock(); return host.quit == 1 })
 	if project.isOpen() {
 		t.Error("the project must be closed before quitting")

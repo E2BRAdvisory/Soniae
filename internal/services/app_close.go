@@ -38,11 +38,15 @@ const (
 
 // closeGate is the quit handshake. The first attempt to close the main
 // window or quit the app is vetoed: the gate asks the frontend to flush
-// (soniae:app:flush {token}), waits for AppService.FlushDone(token) for at
-// most flushTimeout, closes the project (jobs are canceled and the file is
-// checkpointed) and then really quits. Further attempts while the flow runs
-// are vetoed without starting a second one; once it is done every attempt is
-// allowed, so quit never re-enters the flow.
+// (soniae:app:flush {token}) and waits for AppService.FlushDone(token, saved)
+// for at most flushTimeout. If the frontend saved, the gate closes the project
+// (jobs are canceled and the file is checkpointed) and really quits. If it
+// reports saved=false the exit is canceled and the gate goes back to idle: the
+// window stays open and the author chooses between retrying and
+// AppService.QuitWithoutSaving. A frontend that does not answer in time is
+// treated as gone and the app quits (with a warning). Further attempts while
+// the flow runs are vetoed without starting a second one; once it is done
+// every attempt is allowed, so quit never re-enters the flow.
 //
 // Request never blocks: Wails calls it on the main thread (Cmd+Q) or from the
 // window event loop, and the WebView needs those to deliver FlushDone.
@@ -56,7 +60,7 @@ type closeGate struct {
 	mu    sync.Mutex
 	state gateState
 	token string
-	ack   chan struct{}
+	ack   chan bool // receives the "saved" answer of the awaited token
 }
 
 func newCloseGate(em Emitter, proj projectCloser, quit func()) *closeGate {
@@ -77,26 +81,52 @@ func (g *closeGate) Request() bool {
 	}
 	g.state = gateFlushing
 	g.mu.Unlock()
-	go g.run()
+	go g.run(true)
 	return false
 }
 
 // Confirm is the frontend's answer to soniae:app:flush. A token that is not
 // the one awaited (stale, late after the timeout, or wrong) is ignored.
-func (g *closeGate) Confirm(token string) {
+func (g *closeGate) Confirm(token string, saved bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.state != gateFlushing || g.ack == nil || token == "" || token != g.token {
 		return
 	}
-	close(g.ack)
+	g.ack <- saved // buffered (1) and nilled below: never blocks, never twice
 	g.ack = nil
 }
 
-func (g *closeGate) run() {
+// QuitWithoutSaving is the author's explicit choice to leave with unsaved
+// changes: the project is closed (checkpoint, jobs canceled) and the app
+// quits without asking the frontend to flush again. While a flush is already
+// waiting for the frontend it stops waiting and proceeds.
+func (g *closeGate) QuitWithoutSaving() {
+	g.mu.Lock()
+	switch g.state {
+	case gateDone:
+		g.mu.Unlock()
+		return
+	case gateFlushing:
+		if g.ack != nil {
+			g.ack <- true
+			g.ack = nil
+		}
+		g.mu.Unlock()
+		return
+	}
+	g.state = gateFlushing
+	g.mu.Unlock()
+	go g.run(false)
+}
+
+func (g *closeGate) run(withFlush bool) {
 	// Without an open project the frontend has nothing to save.
-	if g.proj.isOpen() {
-		g.flush()
+	if withFlush && g.proj.isOpen() && !g.flush() {
+		g.mu.Lock()
+		g.state = gateIdle
+		g.mu.Unlock()
+		return
 	}
 	if err := g.proj.closeProject(); err != nil {
 		// Quitting anyway: the data is committed, only the WAL checkpoint
@@ -109,16 +139,22 @@ func (g *closeGate) run() {
 	g.quit()
 }
 
-func (g *closeGate) flush() {
+// flush asks the frontend to save and reports whether the exit may go on:
+// false only when the frontend answered that it could not save.
+func (g *closeGate) flush() bool {
 	token := newToken()
-	ack := make(chan struct{})
+	ack := make(chan bool, 1)
 	g.mu.Lock()
 	g.token, g.ack = token, ack
 	g.mu.Unlock()
 
 	g.em.Emit(EventAppFlush, AppFlushEvent{Token: token})
+	saved := true
 	select {
-	case <-ack:
+	case saved = <-ack:
+		if !saved {
+			slog.Info("frontend could not save its pending state, quit canceled")
+		}
 	case <-g.clk.After(g.timeout):
 		slog.Warn("frontend did not confirm the flush in time, closing anyway", "timeout", g.timeout)
 	}
@@ -126,6 +162,7 @@ func (g *closeGate) flush() {
 	g.mu.Lock()
 	g.token, g.ack = "", nil
 	g.mu.Unlock()
+	return saved
 }
 
 func newToken() string {

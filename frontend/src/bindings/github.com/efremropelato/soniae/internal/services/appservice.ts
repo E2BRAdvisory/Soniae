@@ -11,12 +11,14 @@
 import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
 
 /**
- * FlushDone confirms a soniae:app:flush: the frontend saved its pending
- * state. token is the one carried by the event; unknown or late tokens are
- * ignored.
+ * FlushDone answers a soniae:app:flush. token is the one carried by the
+ * event; unknown or late tokens are ignored. saved=true means the pending
+ * state is safe and the app can quit; saved=false cancels the quit: the
+ * window stays open and the frontend asks the author whether to stay or call
+ * QuitWithoutSaving.
  */
-export function FlushDone(token: string): $CancellablePromise<void> {
-    return $Call.ByID(953791302, token);
+export function FlushDone(token: string, saved: boolean): $CancellablePromise<void> {
+    return $Call.ByID(953791302, token, saved);
 }
 
 /**
@@ -26,4 +28,13 @@ export function FlushDone(token: string): $CancellablePromise<void> {
  */
 export function OpenModelMatrix(): $CancellablePromise<void> {
     return $Call.ByID(3352614196);
+}
+
+/**
+ * QuitWithoutSaving quits the app without a new flush: the explicit choice of
+ * the author after a failed save. The project is still closed (checkpoint,
+ * running jobs canceled).
+ */
+export function QuitWithoutSaving(): $CancellablePromise<void> {
+    return $Call.ByID(1171118231);
 }

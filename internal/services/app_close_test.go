@@ -120,7 +120,7 @@ func TestCloseGateConfirmed(t *testing.T) {
 	if e.gate.Request() {
 		t.Fatal("the first attempt must be vetoed")
 	}
-	e.gate.Confirm(e.token(t))
+	e.gate.Confirm(e.token(t), true)
 	e.waitQuit(t)
 	// Flush first, then the project is closed, then the app quits.
 	wantSteps(t, e.log.get(), "flush", "close", "quit")
@@ -154,7 +154,7 @@ func TestCloseGateSecondAttemptDuringFlush(t *testing.T) {
 	if e.gate.Request() {
 		t.Fatal("the window button during the flush must stay vetoed")
 	}
-	e.gate.Confirm(tok)
+	e.gate.Confirm(tok, true)
 	e.waitQuit(t)
 	wantSteps(t, e.log.get(), "flush", "close", "quit") // one flow only
 	select {
@@ -167,19 +167,19 @@ func TestCloseGateSecondAttemptDuringFlush(t *testing.T) {
 func TestCloseGateIgnoresWrongAndLateTokens(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
 	e := newGateEnv(true)
-	e.gate.Confirm("early") // before any flush
+	e.gate.Confirm("early", true) // before any flush
 	e.gate.Request()
 	tok := e.token(t)
-	e.gate.Confirm("")
-	e.gate.Confirm(tok + "x")
+	e.gate.Confirm("", true)
+	e.gate.Confirm(tok+"x", true)
 	select {
 	case <-e.quits:
 		t.Fatal("a wrong token confirmed the flush")
 	case <-time.After(50 * time.Millisecond):
 	}
-	e.gate.Confirm(tok)
+	e.gate.Confirm(tok, true)
 	e.waitQuit(t)
-	e.gate.Confirm(tok) // duplicate after completion: no panic
+	e.gate.Confirm(tok, true) // duplicate after completion: no panic
 }
 
 func TestCloseGateNoProjectSkipsFlush(t *testing.T) {
@@ -210,7 +210,7 @@ func TestCloseGateDuringRunningJob(t *testing.T) {
 	if gate.Request() {
 		t.Fatal("first attempt must be vetoed")
 	}
-	gate.Confirm(<-em.tokens)
+	gate.Confirm(<-em.tokens, true)
 	select {
 	case <-quits:
 	case <-time.After(5 * time.Second):
@@ -227,6 +227,132 @@ func TestCloseGateDuringRunningJob(t *testing.T) {
 	_, err := env.studio.GetJob(ctx, id)
 	wantCode(t, err, CodeNoProjectOpen)
 
+	_ = env.studio.ServiceShutdown()
+	srv.Close()
+}
+
+func (e *gateEnv) waitIdle(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		e.gate.mu.Lock()
+		st := e.gate.state
+		e.gate.mu.Unlock()
+		if st == gateIdle {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("gate never went back to idle")
+}
+
+func TestCloseGateSaveFailedCancelsQuit(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	e := newGateEnv(true)
+	e.gate.Request()
+	e.gate.Confirm(e.token(t), false)
+	e.waitIdle(t)
+	select {
+	case <-e.quits:
+		t.Fatal("quit despite a failed save")
+	case <-time.After(50 * time.Millisecond):
+	}
+	wantSteps(t, e.log.get(), "flush") // the project stays open
+	// The author retries: a new flush with a new token, now it saves.
+	if e.gate.Request() {
+		t.Fatal("the retry must be vetoed until the flush is done")
+	}
+	e.gate.Confirm(e.token(t), true)
+	e.waitQuit(t)
+	wantSteps(t, e.log.get(), "flush", "flush", "close", "quit")
+}
+
+func TestCloseGateQuitWithoutSaving(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	e := newGateEnv(true)
+	e.gate.Request()
+	tok := e.token(t)
+	e.gate.Confirm(tok, false)
+	e.waitIdle(t)
+	e.gate.Confirm(tok, true) // late token after the cancel: ignored
+	e.gate.QuitWithoutSaving()
+	e.waitQuit(t)
+	wantSteps(t, e.log.get(), "flush", "close", "quit") // no second flush
+	e.gate.QuitWithoutSaving()                          // after done: no-op
+	if !e.gate.Request() {
+		t.Error("close must be allowed after QuitWithoutSaving")
+	}
+}
+
+func TestCloseGateQuitWithoutSavingFromIdle(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	e := newGateEnv(true)
+	e.gate.QuitWithoutSaving()
+	e.waitQuit(t)
+	wantSteps(t, e.log.get(), "close", "quit")
+}
+
+func TestCloseGateQuitWithoutSavingDuringFlush(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	e := newGateEnv(true)
+	e.gate.Request()
+	_ = e.token(t)
+	e.gate.QuitWithoutSaving()
+	e.waitQuit(t)
+	wantSteps(t, e.log.get(), "flush", "close", "quit")
+}
+
+func TestCloseGateNoProjectIgnoresSaved(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	e := newGateEnv(false)
+	e.gate.Request()
+	e.waitQuit(t)
+	wantSteps(t, e.log.get(), "close", "quit")
+}
+
+func TestCloseGateSaveFailedWithRunningJob(t *testing.T) {
+	ctx := context.Background()
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	srv := newStreamServer(t, "primo ", "secondo")
+	srv.hang = true
+	env := newStudioEnv(t, srv)
+	id := env.run(t)
+	env.em.waitFor(t, "the first chunk", func() bool { return env.em.chunkText(id) != "" })
+
+	l := &orderLog{}
+	em := &logEmitter{log: l, tokens: make(chan string, 1)}
+	quits := make(chan struct{}, 1)
+	gate := newCloseGate(em, env.project, func() { quits <- struct{}{} })
+	gate.clk = newFakeClock()
+
+	gate.Request()
+	gate.Confirm(<-em.tokens, false)
+	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-quits:
+		t.Fatal("quit despite a failed save")
+	default:
+	}
+	// Job still running, project still open.
+	if !env.project.isOpen() {
+		t.Fatal("project closed despite the canceled quit")
+	}
+	if _, err := env.studio.GetJob(ctx, id); err != nil {
+		t.Errorf("job must survive a canceled quit: %v", err)
+	}
+	gate.QuitWithoutSaving()
+	select {
+	case <-quits:
+	case <-time.After(5 * time.Second):
+		t.Fatal("quit never called")
+	}
+	ev := errorEvent(t, env.em.waitTerminal(t, id))
+	if ev.Code != "canceled" {
+		t.Errorf("error event = %+v", ev)
+	}
+	if env.project.isOpen() {
+		t.Error("project still open after QuitWithoutSaving")
+	}
 	_ = env.studio.ServiceShutdown()
 	srv.Close()
 }

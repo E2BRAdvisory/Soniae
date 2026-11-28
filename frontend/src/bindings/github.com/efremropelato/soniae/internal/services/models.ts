@@ -18,7 +18,7 @@ export interface AcceptMergeResult {
 /**
  * AppFlushEvent is the payload of soniae:app:flush. The frontend must save
  * whatever is pending (editor draft) and answer with AppService.FlushDone
- * carrying the same token, within 3 seconds.
+ * carrying the same token and saved=true/false, within 3 seconds.
  */
 export interface AppFlushEvent {
     "token": string;

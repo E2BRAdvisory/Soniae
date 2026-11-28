@@ -102,9 +102,18 @@ func (a *AppService) OpenModelMatrix() error {
 	return toAppError(a.shell.OpenModelMatrix())
 }
 
-// FlushDone confirms a soniae:app:flush: the frontend saved its pending
-// state. token is the one carried by the event; unknown or late tokens are
-// ignored.
-func (a *AppService) FlushDone(token string) {
-	a.shell.gate.Confirm(token)
+// FlushDone answers a soniae:app:flush. token is the one carried by the
+// event; unknown or late tokens are ignored. saved=true means the pending
+// state is safe and the app can quit; saved=false cancels the quit: the
+// window stays open and the frontend asks the author whether to stay or call
+// QuitWithoutSaving.
+func (a *AppService) FlushDone(token string, saved bool) {
+	a.shell.gate.Confirm(token, saved)
+}
+
+// QuitWithoutSaving quits the app without a new flush: the explicit choice of
+// the author after a failed save. The project is still closed (checkpoint,
+// running jobs canceled).
+func (a *AppService) QuitWithoutSaving() {
+	a.shell.gate.QuitWithoutSaving()
 }
