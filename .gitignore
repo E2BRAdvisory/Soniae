@@ -1,0 +1,32 @@
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Build
+build/bin/
+bin/
+dist/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.yarn/*
+!frontend/.yarn/releases
+!frontend/.yarn/plugins
+frontend/.pnp.*
+frontend/coverage/
+
+# SQLite project files side-cars
+*.soniae-wal
+*.soniae-shm
+*.soniae-journal
+
+# Go
+coverage.out
+*.test
+
+# Claude Code local
+.claude/settings.local.json
+.claude/worktrees/
