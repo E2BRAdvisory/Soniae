@@ -23,10 +23,14 @@ frontend/coverage/
 *.soniae-shm
 *.soniae-journal
 
+# Wails / Task caches
+.task/
+.wails/
+
 # Go
 coverage.out
 *.test
 
 # Claude Code local
-.claude/settings.local.json
-.claude/worktrees/
+.claude
+CLAUDE.md
