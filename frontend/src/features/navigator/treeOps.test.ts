@@ -8,6 +8,8 @@ import {
   moveWithinSiblings,
   reparentOptions,
   resolveDrop,
+  sceneNumber,
+  totalWordCount,
   visibleNodes,
 } from "./treeOps";
 
@@ -159,5 +161,33 @@ describe("resolveDrop", () => {
       index: 1,
       zone: "after",
     });
+  });
+});
+
+describe("sceneNumber and totalWordCount", () => {
+  it("counts chapters across acts and scenes inside their chapter, from 1", () => {
+    const t = [
+      act("a1", [
+        chap("c1", "a1", [sc("s1", "c1"), sc("s2", "c1")]),
+        chap("c2", "a1", [sc("s3", "c2")]),
+      ]),
+      act("a2", [chap("c3", "a2", [sc("s4", "c3"), sc("s5", "c3")])]),
+    ];
+    expect(sceneNumber(t, "s1")).toEqual({ chapter: 1, scene: 1 });
+    expect(sceneNumber(t, "s2")).toEqual({ chapter: 1, scene: 2 });
+    expect(sceneNumber(t, "s3")).toEqual({ chapter: 2, scene: 1 });
+    // The second act does not restart the chapter count.
+    expect(sceneNumber(t, "s5")).toEqual({ chapter: 3, scene: 2 });
+  });
+
+  it("is null for unknown ids and for containers", () => {
+    expect(sceneNumber(tree, "nope")).toBeNull();
+    expect(sceneNumber(tree, "c1")).toBeNull();
+    expect(sceneNumber([], "s1")).toBeNull();
+  });
+
+  it("sums the words of the whole manuscript", () => {
+    expect(totalWordCount(tree)).toBe(35);
+    expect(totalWordCount([])).toBe(0);
   });
 });

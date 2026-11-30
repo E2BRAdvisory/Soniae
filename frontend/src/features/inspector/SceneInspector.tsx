@@ -28,6 +28,8 @@ import { STATUS_LABEL } from "../navigator/labels";
 import { GenerateButton } from "../proposal/GenerateButton";
 import { useGenerateBlocker } from "../proposal/useGenerateBlocker";
 import { StartNotice } from "../proposal/StartNotice";
+import { ApproveSection } from "../reviewer/ApproveSection";
+import { ReviewerPanel } from "../reviewer/ReviewerPanel";
 import { RevisionList } from "./RevisionList";
 
 const STATUSES = [
@@ -83,6 +85,8 @@ export function SceneInspector() {
       <TitleField key={`${node.id}:${node.title}`} />
       <BeatField key={node.id} />
       <GenerateSection />
+      <ReviewerPanel />
+      <ApproveSection />
       <StatusField />
       <BibleTags />
       <Box component="section" aria-labelledby="inspector-revisions">
@@ -228,7 +232,8 @@ function StatusField() {
         <DialogContent>
           <DialogContentText>
             Passando ad «Approvata» verrà salvata una versione immutabile del testo corrente, che
-            resterà nella cronologia delle revisioni.
+            resterà nella cronologia delle revisioni, e il Riassuntore aggiornerà il Rolling Summary
+            (come «Approva &amp; Aggiorna Rolling Summary»).
           </DialogContentText>
         </DialogContent>
         <DialogActions>

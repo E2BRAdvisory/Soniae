@@ -28,7 +28,10 @@ function job(over: Partial<JobInfo> & { jobId: string; sceneId: string }): JobIn
     revisionId: "",
     model: "m",
     truncated: false,
+    partial: false,
     errorCode: "",
+    iteration: 0,
+    facts: [],
     ...over,
   };
 }

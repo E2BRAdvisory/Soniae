@@ -26,8 +26,9 @@ var (
 	ErrStaleBase = errors.New("base revision is no longer active")
 	// ErrSceneBusy reports a pipeline already running on the scene.
 	ErrSceneBusy = errors.New("a pipeline is already running on this scene")
-	// ErrModeNotAvailable reports a pipeline mode not implemented yet
-	// (writer_review and auto_refine arrive in M5).
+	// ErrModeNotAvailable reports a pipeline mode that cannot be started.
+	// Since M5 every valid mode runs: the error is kept for the stable
+	// mode_not_available code.
 	ErrModeNotAvailable = errors.New("pipeline mode not available yet")
 	// ErrContextOverflow reports a prompt that does not fit the model
 	// context window even after trimming the optional parts.

@@ -2,8 +2,10 @@ package engine
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/efremropelato/soniae/internal/domain"
@@ -23,6 +25,14 @@ const (
 	messageOverheadTokens = 8
 	// DefaultContextWindow is assumed when the profile does not set one.
 	DefaultContextWindow = 8192
+
+	// OutputReservePercent is the share of the window reserved for the
+	// output when the profile sets no MaxOutputTokens.
+	OutputReservePercent = 25
+	// TailMaxTokens is the cap of the tail of the previous scene (N-1).
+	TailMaxTokens = 800
+	// TailMinTokens is the cap the tail is reduced to before it is dropped.
+	TailMinTokens = 300
 )
 
 // familyRatios maps a substring of the lowercase model name to its characters
@@ -82,38 +92,87 @@ type Prompt struct {
 
 // Kinds of excluded context in PackReport.
 const (
+	// ExcludedParagraph is a paragraph of the previous scene dropped with
+	// the whole tail; Ref is its 1-based position.
 	ExcludedParagraph = "previous_paragraph"
 	ExcludedSummary   = "chapter_summary"
-	ExcludedBible     = "bible_entry"
+	// ExcludedSceneSummary is the summary of an earlier scene of the current
+	// chapter; Ref is the scene ID.
+	ExcludedSceneSummary = "scene_summary"
+	// ExcludedTailReduced marks the tail of the previous scene reduced from
+	// TailMaxTokens to TailMinTokens; Ref is the new cap.
+	ExcludedTailReduced = "previous_tail_reduced"
 )
+
+// Names of the sections of PackReport.Sections.
+const (
+	SectionSystem    = "system"
+	SectionBible     = "bible"
+	SectionSummaries = "summaries"
+	SectionTail      = "tail"
+	SectionBeat      = "beat"
+	SectionOutput    = "output"
+)
+
+// sectionQuotas are the nominal shares of the window of the Token-Budget
+// diagram. They are elastic ceilings used only as diagnostics: nothing is cut
+// because a section exceeds its quota.
+var sectionQuotas = []struct {
+	name    string
+	percent int
+}{
+	{SectionSystem, 10},
+	{SectionBible, 20},
+	{SectionSummaries, 25},
+	{SectionTail, 15},
+	{SectionBeat, 5},
+	{SectionOutput, 25},
+}
 
 // Exclusion is a piece of context left out to fit the budget.
 type Exclusion struct {
 	// Kind is one of the Excluded* constants.
 	Kind string
 	// Ref identifies the item: the 1-based position of a paragraph in the
-	// previous scene, a chapter ID or a Bible entry ID.
+	// previous scene, a chapter ID or the new cap of a reduced tail.
 	Ref string
-	// Label is a human-readable name (chapter title, entry name; empty for
-	// paragraphs).
+	// Label is a human-readable name (chapter title; empty otherwise).
 	Label string
+}
+
+// SectionUsage is the estimated cost of one section of the prompt against its
+// nominal quota.
+type SectionUsage struct {
+	Name string
+	// Tokens is the estimated cost of the section as packed.
+	Tokens int
+	// QuotaPercent is the nominal share of the window (diagnostic only).
+	QuotaPercent int
 }
 
 // PackReport describes what Pack did. All token figures are estimates.
 type PackReport struct {
 	ContextWindow   int
 	MaxOutputTokens int
+	// OutputReserveTokens is the room kept for the output: MaxOutputTokens,
+	// or OutputReservePercent of the window when that is 0. It only affects
+	// the budget, not the request.
+	OutputReserveTokens int
 	// CustomSystemTokens is the cost of the profile's own system prompt,
 	// which llm.ApplyProfile prepends.
 	CustomSystemTokens int
 	// BudgetTokens is the room left for the packed prompt: window - output
-	// - custom system prompt.
+	// reserve - custom system prompt.
 	BudgetTokens int
 	SystemTokens int
 	UserTokens   int
 	// PromptTokens is the estimate of the whole request prompt: custom
 	// system prompt, system, user and the message framing.
 	PromptTokens int
+	// TailTokens is the estimated cost of the tail of the previous scene.
+	TailTokens int
+	// Sections breaks the prompt and the reserve down by section.
+	Sections []SectionUsage
 
 	ParagraphsIncluded int
 	SummariesIncluded  int
@@ -126,23 +185,43 @@ type PackReport struct {
 func (r PackReport) Trimmed() bool { return len(r.Excluded) > 0 }
 
 // Pack builds the Writer prompt of a scene within the token budget of the
-// profile (FR-03.1).
+// profile (FR-03.1, Token-Budget diagram, ADR 0009 as amended). The rolling
+// summary (ADR 0008) is made of the summaries of the previous chapters
+// followed by those of the earlier scenes of the current chapter.
 //
-// Budget = ContextWindow (8192 when 0) - MaxOutputTokens - estimate of the
-// profile's custom system prompt. When the prompt does not fit, the optional
-// parts are cut in this fixed order, each from the least important item:
+// Budget = ContextWindow (8192 when 0) - output reserve - estimate of the
+// profile's custom system prompt. The output reserve is MaxOutputTokens, or
+// OutputReservePercent of the window when that is 0.
 //
-//  1. paragraphs of the previous scene, oldest first, down to one;
-//  2. chapter summaries, oldest first;
-//  3. Bible entries by reverse priority: timeline, lore, location, character
-//     (within a category the last one, in the order the store returns them);
-//  4. the last remaining paragraph of the previous scene.
+// Never cut: the system prompts, the beat with the current text of the
+// scene, every Bible entry tagged on the scene and the output reserve. The
+// tail of the previous scene is made of the last ContextParagraphs
+// paragraphs, built from the end within TailMaxTokens (a single paragraph
+// longer than that keeps its final part, cut at a word boundary). When the
+// prompt does not fit, it is cut in this fixed order:
 //
-// The current text of the scene, the beat and the system prompt are never
-// cut: if they do not fit, Pack returns an error wrapping
-// domain.ErrContextOverflow. A missing beat is domain.ErrInvalidInput. The
-// result depends only on the arguments.
+//  1. chapter summaries, oldest first, then the summaries of the earlier
+//     scenes of the current chapter, oldest first;
+//  2. the tail is reduced from TailMaxTokens to TailMinTokens;
+//  3. the tail is dropped.
+//
+// If it still does not fit, Pack returns an error wrapping
+// domain.ErrContextOverflow that reports the tokens taken by the Bible
+// cards. A missing beat is domain.ErrInvalidInput. The result depends only
+// on the arguments.
 func Pack(sc domain.SceneContext, p domain.RoleProfile) (Prompt, PackReport, error) {
+	return pack(sc, p, nil)
+}
+
+// PackRefine is Pack for a refine pass: sc.Draft.ContentMD must hold the
+// text to rewrite and directives the Reviewer's rewrite directives. The
+// directives are never cut; when they do not fit, the error is
+// domain.ErrContextOverflow like for any other uncuttable part.
+func PackRefine(sc domain.SceneContext, p domain.RoleProfile, directives []string) (Prompt, PackReport, error) {
+	return pack(sc, p, directives)
+}
+
+func pack(sc domain.SceneContext, p domain.RoleProfile, directives []string) (Prompt, PackReport, error) {
 	beat := strings.TrimSpace(sc.Scene.BeatPrompt)
 	if beat == "" {
 		return Prompt{}, PackReport{}, fmt.Errorf("%w: the scene has no beat: write what happens in the scene before generating", domain.ErrInvalidInput)
@@ -156,13 +235,18 @@ func Pack(sc domain.SceneContext, p domain.RoleProfile) (Prompt, PackReport, err
 	if rep.ContextWindow <= 0 {
 		rep.ContextWindow = DefaultContextWindow
 	}
+	rep.OutputReserveTokens = p.MaxOutputTokens
+	if rep.OutputReserveTokens <= 0 {
+		rep.OutputReserveTokens = rep.ContextWindow * OutputReservePercent / 100
+	}
 	if p.SystemPrompt != "" {
 		rep.CustomSystemTokens = EstimateTokensFor(p.Model, p.SystemPrompt) + messageOverheadTokens
 	}
-	rep.BudgetTokens = rep.ContextWindow - rep.MaxOutputTokens - rep.CustomSystemTokens
+	rep.BudgetTokens = rep.ContextWindow - rep.OutputReserveTokens - rep.CustomSystemTokens
 	rep.SystemTokens = EstimateTokensFor(p.Model, system) + messageOverheadTokens
 
-	st := newPackState(sc, beat)
+	st := newPackState(p.Model, sc, beat)
+	st.directives = directives
 	for {
 		user, err := renderUser(st.data())
 		if err != nil {
@@ -171,142 +255,256 @@ func Pack(sc domain.SceneContext, p domain.RoleProfile) (Prompt, PackReport, err
 		rep.UserTokens = EstimateTokensFor(p.Model, user) + messageOverheadTokens
 		if rep.SystemTokens+rep.UserTokens <= rep.BudgetTokens {
 			rep.PromptTokens = rep.CustomSystemTokens + rep.SystemTokens + rep.UserTokens
-			rep.ParagraphsIncluded = len(st.paras)
-			rep.SummariesIncluded = len(st.summaries)
-			rep.BibleIncluded = st.bibleKept()
+			rep.ParagraphsIncluded = len(st.tail)
+			rep.SummariesIncluded = len(st.summaries) + len(st.sceneSummaries)
+			rep.BibleIncluded = len(st.bible)
+			rep.TailTokens = st.tailTokens()
 			rep.Excluded = st.excluded
+			rep.Sections, err = st.sections(&rep)
+			if err != nil {
+				return Prompt{}, PackReport{}, err
+			}
 			return Prompt{System: system, User: user}, rep, nil
 		}
 		if !st.cut() {
+			secs, _ := st.sections(&rep)
+			bible := 0
+			for _, s := range secs {
+				if s.Name == SectionBible {
+					bible = s.Tokens
+				}
+			}
 			return Prompt{}, PackReport{}, fmt.Errorf(
-				"%w: the system prompt, the beat and the current text need about %d tokens but the budget is %d (window %d, output %d, custom system prompt %d)",
-				domain.ErrContextOverflow, rep.SystemTokens+rep.UserTokens, rep.BudgetTokens,
-				rep.ContextWindow, rep.MaxOutputTokens, rep.CustomSystemTokens)
+				"%w: the system prompt, the beat, the current text and the %d tagged Bible entries need about %d tokens (Bible cards alone %d) but the budget is %d (window %d, output reserve %d, custom system prompt %d)",
+				domain.ErrContextOverflow, len(st.bible), rep.SystemTokens+rep.UserTokens, bible, rep.BudgetTokens,
+				rep.ContextWindow, rep.OutputReserveTokens, rep.CustomSystemTokens)
 		}
 	}
 }
 
-// bibleCutOrder is the order in which Bible categories are cut.
-var bibleCutOrder = []domain.BibleCategory{
-	domain.BibleTimeline, domain.BibleLore, domain.BibleLocation, domain.BibleCharacter,
-}
-
 // packState holds the optional parts still in the prompt.
 type packState struct {
+	model      string
 	prevTitle  string
 	sceneTitle string
 	current    string
 	beat       string
 
-	paras     []string // kept paragraphs of the previous scene, oldest first
-	firstPara int      // 1-based position of paras[0] in the previous scene
-	summaries []domain.ChapterSummary
-	bible     []domain.BibleEntry
-	keep      []bool // parallel to bible
+	// tailSrc are the last ContextParagraphs paragraphs of the previous
+	// scene, oldest first; srcStart is the 1-based position of tailSrc[0].
+	tailSrc  []string
+	srcStart int
+	// tail is the part of tailSrc kept under tailCap, tailStart the 1-based
+	// position of tail[0].
+	tail      []string
+	tailStart int
+	tailCap   int
+
+	summaries      []domain.ChapterSummary
+	sceneSummaries []domain.SceneSummary
+	bible          []domain.BibleEntry // never cut
+	directives     []string            // never cut
 
 	excluded []Exclusion
 }
 
-func newPackState(sc domain.SceneContext, beat string) *packState {
+func newPackState(model string, sc domain.SceneContext, beat string) *packState {
 	st := &packState{
+		model:      model,
 		sceneTitle: strings.TrimSpace(sc.Scene.Title),
 		current:    strings.TrimSpace(sc.Draft.ContentMD),
 		beat:       beat,
 		bible:      sc.Bible,
-		keep:       make([]bool, len(sc.Bible)),
-	}
-	for i := range st.keep {
-		st.keep[i] = true
+		tailCap:    TailMaxTokens,
 	}
 	for _, s := range sc.ChapterSummaries {
 		if strings.TrimSpace(s.Summary) != "" {
 			st.summaries = append(st.summaries, s)
 		}
 	}
+	for _, s := range sc.SceneSummaries {
+		if strings.TrimSpace(s.Summary) != "" {
+			st.sceneSummaries = append(st.sceneSummaries, s)
+		}
+	}
 	if sc.PreviousScene != nil && sc.Settings.ContextParagraphs > 0 {
 		all := domain.Paragraphs(sc.PreviousScene.ContentMD)
 		n := min(sc.Settings.ContextParagraphs, len(all))
-		st.paras = all[len(all)-n:]
-		st.firstPara = len(all) - n + 1
+		st.tailSrc = all[len(all)-n:]
+		st.srcStart = len(all) - n + 1
 		st.prevTitle = strings.TrimSpace(sc.PreviousScene.Title)
 	}
+	st.tail, st.tailStart = fitTail(model, st.tailSrc, st.srcStart, st.tailCap)
 	return st
 }
 
 func (st *packState) data() userData {
 	d := userData{
 		Summaries:      st.summaries,
+		SceneSummaries: st.sceneSummaries,
 		PrevTitle:      st.prevTitle,
-		PrevParagraphs: st.paras,
+		PrevParagraphs: st.tail,
 		Current:        st.current,
 		SceneTitle:     st.sceneTitle,
 		Beat:           st.beat,
 	}
-	for i, e := range st.bible {
-		if st.keep[i] {
-			d.Bible = append(d.Bible, bibleCard{
-				Name:     e.Name,
-				Category: categoryLabel(e.Category),
-				Summary:  strings.TrimSpace(e.Summary),
-				Details:  compactDetails(e.Details),
-			})
+	for _, dir := range st.directives {
+		if dir = flatten(dir); dir != "" {
+			d.Directives = append(d.Directives, dir)
 		}
+	}
+	if len(st.tail) == 0 {
+		d.PrevTitle = ""
+	}
+	for _, e := range st.bible {
+		d.Bible = append(d.Bible, bibleCard{
+			Name:     e.Name,
+			Category: categoryLabel(e.Category),
+			Summary:  strings.TrimSpace(e.Summary),
+			Details:  compactDetails(e.Details),
+		})
 	}
 	return d
 }
 
-func (st *packState) bibleKept() int {
-	n := 0
-	for _, k := range st.keep {
-		if k {
-			n++
-		}
+func (st *packState) tailTokens() int {
+	if len(st.tail) == 0 {
+		return 0
 	}
-	return n
+	return EstimateTokensFor(st.model, strings.Join(st.tail, "\n\n"))
 }
 
 // cut removes the next least important item; false when nothing is left to
 // cut.
 func (st *packState) cut() bool {
-	switch {
-	case len(st.paras) > 1:
-		st.dropOldestParagraph()
-	case len(st.summaries) > 0:
+	if len(st.summaries) > 0 {
 		s := st.summaries[0]
 		st.summaries = st.summaries[1:]
 		st.excluded = append(st.excluded, Exclusion{Kind: ExcludedSummary, Ref: s.ID, Label: s.Title})
-	case st.cutBible():
-	case len(st.paras) == 1:
-		st.dropOldestParagraph()
-	default:
-		return false
+		return true
 	}
-	return true
-}
-
-func (st *packState) dropOldestParagraph() {
-	st.excluded = append(st.excluded, Exclusion{Kind: ExcludedParagraph, Ref: strconv.Itoa(st.firstPara)})
-	st.paras = st.paras[1:]
-	st.firstPara++
-}
-
-func (st *packState) cutBible() bool {
-	for _, cat := range bibleCutOrder {
-		for i := len(st.bible) - 1; i >= 0; i-- {
-			if st.keep[i] && st.bible[i].Category == cat {
-				st.keep[i] = false
-				st.excluded = append(st.excluded, Exclusion{Kind: ExcludedBible, Ref: st.bible[i].ID, Label: st.bible[i].Name})
-				return true
-			}
-		}
+	if len(st.sceneSummaries) > 0 {
+		s := st.sceneSummaries[0]
+		st.sceneSummaries = st.sceneSummaries[1:]
+		st.excluded = append(st.excluded, Exclusion{Kind: ExcludedSceneSummary, Ref: s.ID, Label: s.Title})
+		return true
 	}
-	// Entries of an unknown category go last, before the final paragraph.
-	for i := len(st.bible) - 1; i >= 0; i-- {
-		if st.keep[i] {
-			st.keep[i] = false
-			st.excluded = append(st.excluded, Exclusion{Kind: ExcludedBible, Ref: st.bible[i].ID, Label: st.bible[i].Name})
+	if st.tailCap > TailMinTokens && len(st.tail) > 0 {
+		st.tailCap = TailMinTokens
+		tail, start := fitTail(st.model, st.tailSrc, st.srcStart, st.tailCap)
+		changed := len(tail) != len(st.tail) || (len(tail) > 0 && tail[len(tail)-1] != st.tail[len(st.tail)-1]) ||
+			(len(tail) > 0 && tail[0] != st.tail[0])
+		st.tail, st.tailStart = tail, start
+		if changed {
+			st.excluded = append(st.excluded, Exclusion{Kind: ExcludedTailReduced, Ref: strconv.Itoa(TailMinTokens)})
 			return true
 		}
 	}
+	if len(st.tail) > 0 {
+		for i := range st.tail {
+			st.excluded = append(st.excluded, Exclusion{Kind: ExcludedParagraph, Ref: strconv.Itoa(st.tailStart + i)})
+		}
+		st.tail = nil
+		return true
+	}
 	return false
+}
+
+// sections breaks the packed prompt down by section. The cost of each part
+// is measured by rendering the user message without the other parts, so the
+// figures include the section headings and may not add up exactly.
+func (st *packState) sections(rep *PackReport) ([]SectionUsage, error) {
+	full := st.data()
+	cost := func(d userData) (int, error) {
+		u, err := renderUser(d)
+		if err != nil {
+			return 0, err
+		}
+		return EstimateTokensFor(st.model, u), nil
+	}
+	bare := full
+	bare.Bible, bare.Summaries, bare.SceneSummaries, bare.PrevParagraphs, bare.PrevTitle = nil, nil, nil, nil, ""
+	base, err := cost(bare)
+	if err != nil {
+		return nil, err
+	}
+	part := func(mod func(d *userData)) (int, error) {
+		d := bare
+		mod(&d)
+		n, err := cost(d)
+		return max(n-base, 0), err
+	}
+	bible, err := part(func(d *userData) { d.Bible = full.Bible })
+	if err != nil {
+		return nil, err
+	}
+	sums, err := part(func(d *userData) { d.Summaries, d.SceneSummaries = full.Summaries, full.SceneSummaries })
+	if err != nil {
+		return nil, err
+	}
+	tail, err := part(func(d *userData) { d.PrevParagraphs, d.PrevTitle = full.PrevParagraphs, full.PrevTitle })
+	if err != nil {
+		return nil, err
+	}
+	tokens := map[string]int{
+		SectionSystem:    rep.SystemTokens + rep.CustomSystemTokens,
+		SectionBible:     bible,
+		SectionSummaries: sums,
+		SectionTail:      tail,
+		SectionBeat:      base + messageOverheadTokens,
+		SectionOutput:    rep.OutputReserveTokens,
+	}
+	out := make([]SectionUsage, 0, len(sectionQuotas))
+	for _, q := range sectionQuotas {
+		out = append(out, SectionUsage{Name: q.name, Tokens: tokens[q.name], QuotaPercent: q.percent})
+	}
+	return out, nil
+}
+
+// fitTail builds the tail from the end of paras (oldest first, the first one
+// at 1-based position start) within cap tokens and returns it with the
+// position of its first paragraph. Paragraphs are added from the last one
+// backwards while the whole still fits; when even the last paragraph is too
+// long, its final part is kept, cut at a word boundary.
+func fitTail(model string, paras []string, start, cap int) ([]string, int) {
+	if len(paras) == 0 {
+		return nil, 0
+	}
+	first := len(paras)
+	for i := len(paras) - 1; i >= 0; i-- {
+		if EstimateTokensFor(model, strings.Join(paras[i:], "\n\n")) > cap {
+			break
+		}
+		first = i
+	}
+	if first < len(paras) {
+		return paras[first:], start + first
+	}
+	last := truncateStart(model, paras[len(paras)-1], cap)
+	if last == "" {
+		return nil, 0
+	}
+	return []string{last}, start + len(paras) - 1
+}
+
+// truncateStart keeps the final part of s that fits cap tokens, starting at a
+// word boundary (a single word longer than the cap is cut mid-word).
+func truncateStart(model, s string, cap int) string {
+	rs := []rune(s)
+	k := sort.Search(len(rs)+1, func(k int) bool {
+		return EstimateTokensFor(model, string(rs[len(rs)-k:])) > cap
+	}) - 1
+	if k <= 0 {
+		return ""
+	}
+	piece := rs[len(rs)-k:]
+	if k < len(rs) && !unicode.IsSpace(rs[len(rs)-k-1]) && !unicode.IsSpace(piece[0]) {
+		for j, r := range piece {
+			if unicode.IsSpace(r) {
+				piece = piece[j:]
+				break
+			}
+		}
+	}
+	return strings.TrimSpace(string(piece))
 }

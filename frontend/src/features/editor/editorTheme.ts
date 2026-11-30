@@ -31,6 +31,13 @@ export const editorSx = (theme: Theme) => ({
     height: "100%",
     background: "transparent",
   },
+  // Quotes of the Reviewer (quoteHighlight.ts).
+  "& .soniae-quote-highlight": {
+    backgroundColor:
+      theme.palette.mode === "dark" ? "rgba(255, 214, 10, 0.38)" : "rgba(255, 224, 0, 0.55)",
+    borderRadius: 2,
+    color: "inherit",
+  },
   "& .milkdown .ProseMirror": {
     maxWidth: 760,
     margin: "0 auto",

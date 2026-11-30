@@ -210,6 +210,9 @@ func newStudioEnvFor(t *testing.T, baseURL, model string, maxTokens int) *studio
 		m := domain.DefaultRoleMatrix()
 		m.Writer.ProviderID, m.Writer.Model = p.ID, model
 		m.Writer.MaxOutputTokens, m.Writer.ReasoningEffort = maxTokens, domain.ReasoningNone
+		// The Reviewer and the Summarizer use the same endpoint and model.
+		m.Reviewer.ProviderID, m.Reviewer.Model, m.Reviewer.ReasoningEffort = p.ID, model, domain.ReasoningNone
+		m.Summarizer.ProviderID, m.Summarizer.Model, m.Summarizer.ReasoningEffort = p.ID, model, domain.ReasoningNone
 		if _, err := prov.SetRoleMatrix(ctx, m); err != nil {
 			t.Fatal(err)
 		}
@@ -490,17 +493,32 @@ func TestStudioCancelDuringStream(t *testing.T) {
 		t.Errorf("error event = %+v", ev)
 	}
 	j := env.job(t, id)
-	if j.Status != domain.JobCanceled || j.RevisionID != "" || j.SnapshotRevisionID == "" {
+	if j.Status != domain.JobCanceled || !j.Partial || j.RevisionID == "" || j.SnapshotRevisionID == "" {
 		t.Errorf("job = %+v", j)
 	}
 	revs, err := env.project.ListRevisions(ctx, env.scene.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The streamed text is kept as a non-active writer_ai proposal (ADR 0015).
+	var partials int
 	for _, r := range revs {
 		if r.AuthorType == domain.AuthorWriterAI {
-			t.Errorf("canceled job left a writer_ai revision: %+v", r)
+			partials++
+			if r.ID != j.RevisionID {
+				t.Errorf("unexpected writer_ai revision: %+v", r)
+			}
 		}
+	}
+	if partials != 1 {
+		t.Errorf("writer_ai revisions = %d, want 1", partials)
+	}
+	sc, err := env.project.GetScene(ctx, env.scene.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.Node.ActiveRevisionID != nil && *sc.Node.ActiveRevisionID == j.RevisionID {
+		t.Error("the partial revision must not be active")
 	}
 	// Canceling a job that already ended is a no-op; an unknown one is not found.
 	if err := env.studio.CancelJob(ctx, id); err != nil {
@@ -634,11 +652,10 @@ func TestStudioSlowEmitterDoesNotBlockEngine(t *testing.T) {
 func TestStudioModeAndInputErrors(t *testing.T) {
 	ctx := context.Background()
 	env := newStudioEnv(t, newStreamServer(t, "x"))
-	for _, m := range []domain.PipelineMode{domain.ModeWriterReview, domain.ModeAutoRefine} {
-		_, err := env.studio.RunScenePipeline(ctx, env.scene.ID, m)
-		wantCode(t, err, CodeModeNotAvailable)
-	}
 	_, err := env.studio.RunScenePipeline(ctx, env.scene.ID, "nope")
+	wantCode(t, err, CodeInvalidInput)
+	// The summarize mode only exists as the job ApproveScene starts.
+	_, err = env.studio.RunScenePipeline(ctx, env.scene.ID, domain.ModeSummarize)
 	wantCode(t, err, CodeInvalidInput)
 	_, err = env.studio.RunScenePipeline(ctx, "", domain.ModeWriter)
 	wantCode(t, err, CodeInvalidInput)
@@ -680,6 +697,10 @@ func TestStudioNoProjectOpen(t *testing.T) {
 	wantCode(t, err, CodeNoProjectOpen)
 	_, err = s.AcceptMerge(ctx, "s", "", "x")
 	wantCode(t, err, CodeNoProjectOpen)
+	_, err = s.ApproveScene(ctx, "s", "")
+	wantCode(t, err, CodeNoProjectOpen)
+	_, err = s.ListRevisionReviews(ctx, "s")
+	wantCode(t, err, CodeNoProjectOpen)
 }
 
 func TestStudioObserverOnAlreadyOpenProject(t *testing.T) {
@@ -709,6 +730,8 @@ func TestPipelineErrorCodes(t *testing.T) {
 		{fmt.Errorf("x: %w", domain.ErrStaleBase), CodeStaleBase},
 		{fmt.Errorf("writing: %w", llm.ErrEmptyResponse), CodeEmptyResponse},
 		{fmt.Errorf("x: %w", engine.ErrShutdown), CodeShuttingDown},
+		{fmt.Errorf("reviewing: %w: bad", engine.ErrReviewInvalidJSON), CodeReviewInvalidJSON},
+		{fmt.Errorf("x: %w", engine.ErrSummaryInvalidJSON), CodeSummaryInvalidJSON},
 		{context.Canceled, CodeCanceled},
 	}
 	for _, tc := range tests {

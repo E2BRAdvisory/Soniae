@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "facts"],
+  "properties": {
+    "summary": { "type": "string" },
+    "facts": { "type": "array", "items": { "type": "string" } }
+  }
+}

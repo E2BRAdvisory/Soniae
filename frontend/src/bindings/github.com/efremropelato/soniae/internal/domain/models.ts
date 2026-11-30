@@ -6,6 +6,22 @@
 import * as json$0 from "../../../../../encoding/json/models.js";
 
 /**
+ * AlertSeverity is the severity of a continuity alert.
+ */
+export enum AlertSeverity {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Alert severities.
+     */
+    SeverityHigh = "high",
+    SeverityMedium = "medium",
+};
+
+/**
  * AuthorType tells who produced a revision.
  */
 export enum AuthorType {
@@ -88,14 +104,15 @@ export interface ConnectionTest {
  * ContinuityAlert reports a contradiction with the Story Bible.
  */
 export interface ContinuityAlert {
-    "message": string;
+    "severity": AlertSeverity;
 
     /**
-     * BibleEntryID links the alert to the contradicted Story Bible entry,
-     * when the Reviewer can identify it.
+     * BibleEntryID links the alert to the contradicted Story Bible entry;
+     * empty when the Reviewer cannot identify it.
      */
-    "bible_entry_id"?: string;
-    "excerpt"?: string;
+    "bible_entry_id": string;
+    "quote_excerpt": string;
+    "conflict_reason": string;
 }
 
 /**
@@ -107,6 +124,25 @@ export interface CreateNodeInput {
     "title": string;
     "beatPrompt": string;
 }
+
+/**
+ * CritiqueCategory is the kind of a style critique (FR-03.3).
+ */
+export enum CritiqueCategory {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Critique categories.
+     */
+    CritiqueRepetition = "repetition",
+    CritiquePassive = "passive",
+    CritiquePacing = "pacing",
+    CritiqueShowDontTell = "show_dont_tell",
+    CritiqueDialogue = "dialogue",
+};
 
 /**
  * Draft is the working copy of a scene (ADR 0004). Autosave writes here.
@@ -155,6 +191,12 @@ export interface JobInfo {
     "revisionId": string;
 
     /**
+     * Partial is true when RevisionID holds the incomplete text of a job that
+     * was canceled or failed mid-stream (ADR 0015).
+     */
+    "partial": boolean;
+
+    /**
      * Model is the model that generated the revision.
      */
     "model": string;
@@ -168,6 +210,19 @@ export interface JobInfo {
      * ErrorCode is the AppError code of a failed job ("" otherwise).
      */
     "errorCode": string;
+
+    /**
+     * Iteration is the Auto-Refine iteration the job has reached (0 for the
+     * first draft, up to RefineMaxLoops).
+     */
+    "iteration": number;
+
+    /**
+     * Facts are the facts the Summarizer extracted from the approved scene
+     * (ADR 0016). They are shown to the author and never written to the
+     * Story Bible. Never nil.
+     */
+    "facts": string[] | null;
 }
 
 /**
@@ -266,6 +321,12 @@ export enum PipelineMode {
     ModeWriter = "writer",
     ModeWriterReview = "writer_review",
     ModeAutoRefine = "auto_refine",
+
+    /**
+     * ModeSummarize is the mode of the Summarizer job started by ApproveScene
+     * (ADR 0016). It is not valid input of RunScenePipeline.
+     */
+    ModeSummarize = "summarize",
 };
 
 /**
@@ -353,15 +414,18 @@ export interface ReviewCriterion {
 }
 
 /**
- * ReviewReport is the structured output of the Reviewer role (FR-03.3).
- * Its JSON tags are the JSON schema the Reviewer is constrained to.
+ * ReviewReport is the structured output of the Reviewer role (FR-03.3,
+ * ADR 0014). Its JSON tags are the JSON schema the Reviewer is constrained
+ * to; every field is required.
  */
 export interface ReviewReport {
     /**
-     * Score ranges from 1 to 10.
+     * Score ranges from 1 to 10 (the diagram's overall_score).
      */
     "score": number;
-    "summary": string;
+    "verdict": Verdict;
+    "executive_summary": string;
+    "sub_scores": SubScores;
     "continuity_alerts": ContinuityAlert[] | null;
     "style_critiques": StyleCritique[] | null;
     "rewrite_instructions": string[] | null;
@@ -378,6 +442,19 @@ export interface Revision {
     "modelUsed": string;
     "contentMd": string;
     "wordCount": number;
+    "createdAt": string;
+}
+
+/**
+ * RevisionReview is a stored Reviewer report: one row of revision_reviews. A
+ * revision can be reviewed more than once (one row per job).
+ */
+export interface RevisionReview {
+    "id": string;
+    "revisionId": string;
+    "jobId": string;
+    "score": number;
+    "report": ReviewReport;
     "createdAt": string;
 }
 
@@ -498,9 +575,19 @@ export interface SearchHit {
  * repetitions, dialogue).
  */
 export interface StyleCritique {
-    "category": string;
-    "message": string;
-    "excerpt"?: string;
+    "category": CritiqueCategory;
+    "quote_excerpt": string;
+    "suggestion": string;
+}
+
+/**
+ * SubScores are the fixed rubric dimensions, each from 1 to 10.
+ */
+export interface SubScores {
+    "pacing": number;
+    "dialogue": number;
+    "consistency": number;
+    "show_dont_tell": number;
 }
 
 /**
@@ -541,3 +628,21 @@ export interface UpdateNodeInput {
     "beatPrompt": string | null;
     "status": SceneStatus | null;
 }
+
+/**
+ * Verdict is the Reviewer's overall judgement of a draft. The engine
+ * recomputes it from the score (score >= refine threshold), so the model's
+ * own value is only advisory.
+ */
+export enum Verdict {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Verdicts.
+     */
+    VerdictPass = "pass",
+    VerdictNeedsRefine = "needs_refine",
+};

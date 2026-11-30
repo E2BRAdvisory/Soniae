@@ -216,58 +216,86 @@ func (s *Store) CreateNode(ctx context.Context, in domain.CreateNodeInput) (doma
 func (s *Store) UpdateNode(ctx context.Context, in domain.UpdateNodeInput) (domain.Node, error) {
 	var out domain.Node
 	err := s.inTx(ctx, func(tx guarded) error {
-		n, err := loadNode(ctx, tx, in.ID)
-		if err != nil {
-			return err
-		}
-		if in.Title != nil {
-			t := strings.TrimSpace(*in.Title)
-			if t == "" {
-				return fmt.Errorf("%w: node title is empty", domain.ErrInvalidInput)
-			}
-			n.Title = t
-		}
-		if in.BeatPrompt != nil {
-			n.BeatPrompt = *in.BeatPrompt
-		}
-		var status any
-		if n.Type == domain.NodeScene {
-			status = string(n.Status)
-		}
-		if in.Status != nil {
-			if n.Type != domain.NodeScene {
-				return fmt.Errorf("%w: only scenes have a status", domain.ErrInvalidInput)
-			}
-			if !in.Status.Valid() {
-				return fmt.Errorf("%w: unknown status %q", domain.ErrInvalidInput, *in.Status)
-			}
-			status = string(*in.Status)
-		}
-		if _, err := tx.ExecContext(ctx,
-			"UPDATE manuscript_nodes SET title = ?, beat_prompt = ?, status = ? WHERE id = ?",
-			n.Title, n.BeatPrompt, status, n.ID); err != nil {
-			return err
-		}
-		if in.Title != nil && n.Type == domain.NodeScene {
-			if err := reindexScene(ctx, tx, n.ID); err != nil {
-				return err
-			}
-		}
-		// ADR 0004: approving a scene freezes its text as an immutable human
-		// revision, in the same transaction as the status change. No
-		// duplicate when the draft equals the active revision.
-		if in.Status != nil && *in.Status == domain.StatusApproved && n.Type == domain.NodeScene {
-			if _, err := s.snapshotTx(ctx, tx, n.ID); err != nil {
-				return err
-			}
-		}
-		out, err = getNodeWithWords(ctx, tx, n.ID)
+		var err error
+		out, err = s.updateNodeTx(ctx, tx, in)
 		return err
 	})
 	if err != nil {
 		return domain.Node{}, fmt.Errorf("update node: %w", err)
 	}
 	return out, nil
+}
+
+// updateNodeTx is UpdateNode inside the caller's transaction.
+func (s *Store) updateNodeTx(ctx context.Context, tx guarded, in domain.UpdateNodeInput) (domain.Node, error) {
+	n, err := loadNode(ctx, tx, in.ID)
+	if err != nil {
+		return domain.Node{}, err
+	}
+	if in.Title != nil {
+		t := strings.TrimSpace(*in.Title)
+		if t == "" {
+			return domain.Node{}, fmt.Errorf("%w: node title is empty", domain.ErrInvalidInput)
+		}
+		n.Title = t
+	}
+	if in.BeatPrompt != nil {
+		n.BeatPrompt = *in.BeatPrompt
+	}
+	var status any
+	if n.Type == domain.NodeScene {
+		status = string(n.Status)
+	}
+	if in.Status != nil {
+		if n.Type != domain.NodeScene {
+			return domain.Node{}, fmt.Errorf("%w: only scenes have a status", domain.ErrInvalidInput)
+		}
+		if !in.Status.Valid() {
+			return domain.Node{}, fmt.Errorf("%w: unknown status %q", domain.ErrInvalidInput, *in.Status)
+		}
+		status = string(*in.Status)
+	}
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE manuscript_nodes SET title = ?, beat_prompt = ?, status = ? WHERE id = ?",
+		n.Title, n.BeatPrompt, status, n.ID); err != nil {
+		return domain.Node{}, err
+	}
+	if in.Title != nil && n.Type == domain.NodeScene {
+		if err := reindexScene(ctx, tx, n.ID); err != nil {
+			return domain.Node{}, err
+		}
+	}
+	// ADR 0008: a scene that leaves Approved loses its summary, and the
+	// summary of its chapter (built from it) goes too: both are rebuilt by
+	// the next approval.
+	if in.Status != nil && n.Type == domain.NodeScene && n.Status == domain.StatusApproved && *in.Status != domain.StatusApproved {
+		if err := invalidateSummaries(ctx, tx, n); err != nil {
+			return domain.Node{}, err
+		}
+	}
+	// ADR 0004: approving a scene freezes its text as an immutable human
+	// revision, in the same transaction as the status change. No
+	// duplicate when the draft equals the active revision.
+	if in.Status != nil && *in.Status == domain.StatusApproved && n.Type == domain.NodeScene {
+		if _, err := s.snapshotTx(ctx, tx, n.ID); err != nil {
+			return domain.Node{}, err
+		}
+	}
+	return getNodeWithWords(ctx, tx, n.ID)
+}
+
+// invalidateSummaries clears the summary of a scene and of its chapter.
+func invalidateSummaries(ctx context.Context, tx guarded, scene domain.Node) error {
+	ids := []string{scene.ID}
+	if scene.ParentID != nil {
+		ids = append(ids, *scene.ParentID)
+	}
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, "UPDATE manuscript_nodes SET summary = '' WHERE id = ?", id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type sibling struct {

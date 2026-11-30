@@ -22,8 +22,11 @@ import {
   Typography,
 } from "@mui/material";
 import { NodeType } from "../../lib/backend";
+import { openBibleCategory } from "../../app/viewActions";
+import { useBibleStore } from "../../stores/bibleStore";
 import { useSceneStore } from "../../stores/sceneStore";
 import { useTreeStore } from "../../stores/treeStore";
+import { CATEGORIES, CATEGORY_LABEL } from "../bible/schema";
 import { DEFAULT_TITLE, TYPE_LABEL } from "./labels";
 import { NodeMenu } from "./NodeMenu";
 import { NavigatorRow, type RowActions, type RowDnd } from "./NavigatorRow";
@@ -52,6 +55,60 @@ function zoneFromPointer(el: HTMLElement, clientY: number, canNest: boolean): Dr
   if (ratio < 0.28) return "before";
   if (ratio > 0.72) return "after";
   return "inside";
+}
+
+/** STORY BIBLE section: entries per category; a click opens the Bible view filtered on it. */
+function BibleSummary() {
+  const entries = useBibleStore((s) => s.entries);
+  const status = useBibleStore((s) => s.status);
+  const counts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const e of entries) m.set(e.category, (m.get(e.category) ?? 0) + 1);
+    return m;
+  }, [entries]);
+  return (
+    <Box
+      component="section"
+      aria-labelledby="navigator-bible"
+      sx={{ borderTop: 1, borderColor: "divider" }}
+    >
+      <Typography
+        id="navigator-bible"
+        variant="overline"
+        component="h2"
+        color="text.secondary"
+        sx={{ display: "block", px: 1.5, pt: 1, lineHeight: 1.6 }}
+      >
+        Story Bible
+      </Typography>
+      <Box component="ul" sx={{ listStyle: "none", m: 0, px: 0.5, pb: 1 }}>
+        {CATEGORIES.map((category) => {
+          const n = counts.get(category) ?? 0;
+          return (
+            <Box component="li" key={category}>
+              <Button
+                fullWidth
+                size="small"
+                color="inherit"
+                aria-label={
+                  status === "ready"
+                    ? `${CATEGORY_LABEL[category]}: ${n === 1 ? "1 scheda" : `${n} schede`}`
+                    : CATEGORY_LABEL[category]
+                }
+                onClick={() => void openBibleCategory(category)}
+                sx={{ justifyContent: "space-between", textTransform: "none", fontWeight: 400 }}
+              >
+                <span>{CATEGORY_LABEL[category]}</span>
+                <Typography component="span" variant="caption" color="text.secondary">
+                  {status === "ready" ? n : "–"}
+                </Typography>
+              </Button>
+            </Box>
+          );
+        })}
+      </Box>
+    </Box>
+  );
 }
 
 /** Left panel: acts → chapters → scenes, with in-place editing, moves and deletion. */
@@ -409,6 +466,8 @@ export function Navigator() {
           </Button>
         )}
       </Box>
+
+      <BibleSummary />
 
       <NodeMenu
         tree={tree}

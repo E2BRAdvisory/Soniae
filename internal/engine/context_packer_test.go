@@ -156,35 +156,57 @@ func TestPackSectionOrderAndCurrentText(t *testing.T) {
 	}
 }
 
-// fixedCost returns the token cost of the prompt without any optional part.
+// reserve is the explicit output reservation used by the budget-sweep tests.
+const reserve = 500
+
+// withBudget returns a profile whose packing budget is exactly n tokens.
+func withBudget(n int) domain.RoleProfile { return profile(n+reserve, reserve) }
+
+// fixedCost returns the token cost of the prompt without the cuttable parts
+// (summaries and tail): the Bible cards stay.
 func fixedCost(t *testing.T, sc domain.SceneContext) int {
 	t.Helper()
 	bare := sc
-	bare.Bible, bare.ChapterSummaries, bare.PreviousScene = nil, nil, nil
-	_, rep, err := Pack(bare, profile(1000000, 0))
+	bare.ChapterSummaries, bare.PreviousScene = nil, nil
+	_, rep, err := Pack(bare, profile(1000000, 1000))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return rep.PromptTokens
 }
 
+// longTailContext has six previous paragraphs of about 147 tokens each, so
+// the 800-token tail keeps five and the 300-token tail keeps two.
+func longTailContext() domain.SceneContext {
+	sc := baseContext()
+	var ps []string
+	for i := 1; i <= 6; i++ {
+		ps = append(ps, fmt.Sprintf("P%d ", i)+strings.Repeat("a", 397))
+	}
+	sc.PreviousScene.ContentMD = strings.Join(ps, "\n\n")
+	sc.Settings.ContextParagraphs = 6
+	return sc
+}
+
 func TestPackTrimsInDocumentedOrder(t *testing.T) {
 	sc := baseContext()
-	_, full, err := Pack(sc, profile(1000000, 0))
+	_, full, err := Pack(sc, profile(1000000, 1000))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Shrink the window one token at a time: every exclusion list must be a
+	// Shrink the budget one token at a time: every exclusion list must be a
 	// prefix of the next, and the kinds must come in the documented order.
-	var prev []Exclusion
-	var seq []Exclusion
+	var prev, seq []Exclusion
 	for budget := full.PromptTokens; budget >= fixedCost(t, sc); budget-- {
-		_, rep, err := Pack(sc, profile(budget, 0))
+		_, rep, err := Pack(sc, withBudget(budget))
 		if err != nil {
-			t.Fatalf("budget %d: %v", budget, err)
+			break
 		}
 		if rep.PromptTokens > budget {
 			t.Fatalf("budget %d exceeded: %d", budget, rep.PromptTokens)
+		}
+		if rep.BibleIncluded != 5 {
+			t.Fatalf("budget %d: the tagged Bible was cut", budget)
 		}
 		if len(rep.Excluded) < len(prev) || !slices.Equal(rep.Excluded[:len(prev)], prev) {
 			t.Fatalf("cuts are not progressive at budget %d: %v then %v", budget, prev, rep.Excluded)
@@ -196,35 +218,164 @@ func TestPackTrimsInDocumentedOrder(t *testing.T) {
 		got = append(got, e.Kind+":"+e.Ref)
 	}
 	want := []string{
-		"previous_paragraph:4", "previous_paragraph:5", // oldest first, one is kept
-		"chapter_summary:c1", "chapter_summary:c2",
-		"bible_entry:b5", "bible_entry:b4", // timeline, last first
-		"bible_entry:b3", "bible_entry:b2", "bible_entry:b1", // lore, location, character
-		"previous_paragraph:6", // the last paragraph goes last
+		"chapter_summary:c1", "chapter_summary:c2", // oldest first
+		"previous_paragraph:4", "previous_paragraph:5", "previous_paragraph:6", // the tail goes last
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("cut order:\n got %v\nwant %v", got, want)
 	}
 }
 
-func TestPackKeepsLastParagraphWhileCheaperCutsExist(t *testing.T) {
-	sc := baseContext()
-	_, full, _ := Pack(sc, profile(1000000, 0))
-	// Pick a budget that forces paragraph cuts and the summaries but not the
-	// Bible nor the last paragraph.
+func TestPackReducesTailBeforeDroppingIt(t *testing.T) {
+	sc := longTailContext()
+	_, full, err := Pack(sc, profile(1000000, 1000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.ParagraphsIncluded != 5 || full.TailTokens > TailMaxTokens {
+		t.Fatalf("full tail: %+v", full)
+	}
+	var seen bool
 	for budget := full.PromptTokens; budget > 0; budget-- {
-		p, rep, err := Pack(sc, profile(budget, 0))
+		p, rep, err := Pack(sc, withBudget(budget))
 		if err != nil {
 			break
 		}
-		if rep.ParagraphsIncluded == 1 && rep.SummariesIncluded == 0 && rep.BibleIncluded == 5 {
-			if !strings.Contains(p.User, para(6)) || strings.Contains(p.User, para(5)) {
-				t.Fatalf("wrong paragraph kept:\n%s", p.User)
+		kinds := []string{}
+		for _, e := range rep.Excluded {
+			kinds = append(kinds, e.Kind)
+		}
+		if slices.Contains(kinds, ExcludedTailReduced) && !slices.Contains(kinds, ExcludedParagraph) {
+			seen = true
+			if rep.SummariesIncluded != 0 || rep.TailTokens > TailMinTokens || rep.ParagraphsIncluded != 2 {
+				t.Fatalf("reduced state: %+v", rep)
 			}
-			return
+			if !strings.Contains(p.User, "P6 ") || !strings.Contains(p.User, "P5 ") || strings.Contains(p.User, "P4 ") {
+				t.Fatalf("wrong paragraphs kept:\n%s", p.User)
+			}
+		}
+		if slices.Contains(kinds, ExcludedTailReduced) && slices.Index(kinds, ExcludedTailReduced) < slices.Index(kinds, ExcludedSummary) {
+			t.Fatalf("tail reduced before the summaries: %v", kinds)
 		}
 	}
-	t.Fatal("never reached the expected intermediate state")
+	if !seen {
+		t.Fatal("never reached the reduced-tail state")
+	}
+}
+
+func TestPackNeverCutsTaggedBible(t *testing.T) {
+	sc := baseContext()
+	for i := 0; i < 20; i++ {
+		sc.Bible = append(sc.Bible, domain.BibleEntry{
+			ID: fmt.Sprintf("x%d", i), Category: domain.BibleLore, Name: fmt.Sprintf("Voce %d", i),
+			Summary: strings.Repeat("Lunga scheda. ", 20),
+		})
+	}
+	min := fixedCost(t, sc)
+	p, rep, err := Pack(sc, withBudget(min))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.BibleIncluded != len(sc.Bible) || strings.Count(p.User, "<scheda ") != len(sc.Bible) {
+		t.Fatalf("Bible entries cut: %+v", rep)
+	}
+	if rep.ParagraphsIncluded != 0 || rep.SummariesIncluded != 0 {
+		t.Fatalf("summaries and tail must go first: %+v", rep)
+	}
+}
+
+func TestPackOverflowWhenTaggedBibleAloneExceeds(t *testing.T) {
+	sc := baseContext()
+	sc.Bible = []domain.BibleEntry{{ID: "big", Category: domain.BibleCharacter, Name: "Enorme", Summary: strings.Repeat("Molto lunga. ", 1000)}}
+	_, _, err := Pack(sc, profile(4096, 1000))
+	if !errors.Is(err, domain.ErrContextOverflow) {
+		t.Fatalf("got %v", err)
+	}
+	if !strings.Contains(err.Error(), "Bible cards alone") || !strings.Contains(err.Error(), "1 tagged Bible") {
+		t.Errorf("error does not report the Bible cost: %v", err)
+	}
+}
+
+func TestPackTailCappedAt800(t *testing.T) {
+	sc := longTailContext()
+	_, rep, err := Pack(sc, profile(1000000, 1000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.TailTokens > TailMaxTokens || rep.TailTokens < TailMaxTokens-200 || rep.ParagraphsIncluded != 5 || rep.Trimmed() {
+		t.Fatalf("tail %d tokens, %d paragraphs, excluded %v", rep.TailTokens, rep.ParagraphsIncluded, rep.Excluded)
+	}
+}
+
+func TestPackTailSingleLongParagraph(t *testing.T) {
+	sc := baseContext()
+	var words []string
+	for i := 0; i < 5000; i++ {
+		words = append(words, fmt.Sprintf("w%04d", i))
+	}
+	sc.PreviousScene.ContentMD = strings.Join(words, " ")
+	sc.Settings.ContextParagraphs = 3
+	p, rep, err := Pack(sc, profile(1000000, 1000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.ParagraphsIncluded != 1 || rep.TailTokens > TailMaxTokens || rep.TailTokens < TailMaxTokens-30 {
+		t.Fatalf("tail %d tokens, %d paragraphs", rep.TailTokens, rep.ParagraphsIncluded)
+	}
+	// The end of the paragraph is kept, starting at a whole word.
+	if !strings.Contains(p.User, "w4999") || strings.Contains(p.User, "w0000") {
+		t.Fatalf("wrong end of the paragraph kept")
+	}
+	idx := strings.Index(p.User, "<scena_precedente")
+	if idx < 0 {
+		t.Fatal("previous scene tail missing")
+	}
+	_, body, ok := strings.Cut(p.User[idx:], ">")
+	if !ok {
+		t.Fatal("malformed previous scene tag")
+	}
+	body = strings.TrimSpace(body)
+	if len(body) < 6 || body[0] != 'w' || body[5] != ' ' {
+		t.Fatalf("tail does not start at a word boundary: %.20q", body)
+	}
+}
+
+func TestPackReservesQuarterWindowWhenNoMaxOutput(t *testing.T) {
+	_, rep, err := Pack(baseContext(), profile(10000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.OutputReserveTokens != 2500 || rep.BudgetTokens != 7500 || rep.MaxOutputTokens != 0 {
+		t.Fatalf("report: %+v", rep)
+	}
+	_, rep, err = Pack(baseContext(), profile(10000, 1000))
+	if err != nil || rep.OutputReserveTokens != 1000 || rep.BudgetTokens != 9000 {
+		t.Fatalf("explicit output: %+v %v", rep, err)
+	}
+}
+
+func TestPackSectionReport(t *testing.T) {
+	sc := baseContext()
+	_, rep, err := Pack(sc, profile(100000, 2000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{SectionSystem, SectionBible, SectionSummaries, SectionTail, SectionBeat, SectionOutput}
+	quotas := []int{10, 20, 25, 15, 5, 25}
+	if len(rep.Sections) != len(names) {
+		t.Fatalf("sections: %+v", rep.Sections)
+	}
+	for i, s := range rep.Sections {
+		if s.Name != names[i] || s.QuotaPercent != quotas[i] {
+			t.Errorf("section %d: %+v", i, s)
+		}
+		if s.Tokens <= 0 {
+			t.Errorf("section %s has no tokens", s.Name)
+		}
+	}
+	if rep.Sections[5].Tokens != 2000 || rep.Sections[3].Tokens < rep.TailTokens {
+		t.Fatalf("figures: %+v tail %d", rep.Sections, rep.TailTokens)
+	}
 }
 
 func TestPackOverflowWhenRequiredPartsDoNotFit(t *testing.T) {
@@ -234,7 +385,7 @@ func TestPackOverflowWhenRequiredPartsDoNotFit(t *testing.T) {
 	if !errors.Is(err, domain.ErrContextOverflow) {
 		t.Fatalf("got %v", err)
 	}
-	for _, want := range []string{"budget", "window 4096", "output 1000"} {
+	for _, want := range []string{"budget", "window 4096", "output reserve 1000"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q lacks %q", err, want)
 		}
@@ -251,7 +402,7 @@ func TestPackOverflowWhenOutputEatsTheWindow(t *testing.T) {
 func TestPackIsDeterministic(t *testing.T) {
 	sc := baseContext()
 	_, full, _ := Pack(sc, profile(1000000, 0))
-	pr := profile(full.PromptTokens-120, 0)
+	pr := withBudget(full.PromptTokens - 120)
 	p1, r1, err := Pack(sc, pr)
 	if err != nil {
 		t.Fatal(err)
@@ -268,7 +419,7 @@ func TestPackDoesNotMutateTheContext(t *testing.T) {
 	sc := baseContext()
 	before, _ := json.Marshal(sc)
 	_, full, _ := Pack(sc, profile(1000000, 0))
-	if _, _, err := Pack(sc, profile(full.PromptTokens-150, 0)); err != nil {
+	if _, _, err := Pack(sc, withBudget(full.PromptTokens-150)); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := json.Marshal(sc)

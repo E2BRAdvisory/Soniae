@@ -54,7 +54,7 @@ func TestEnumsValid(t *testing.T) {
 	if !ProviderGemini.Valid() || ProviderKind("x").Valid() {
 		t.Error("ProviderKind.Valid")
 	}
-	if !ModeAutoRefine.Valid() || PipelineMode("x").Valid() {
+	if !ModeAutoRefine.Valid() || PipelineMode("x").Valid() || ModeSummarize.Valid() {
 		t.Error("PipelineMode.Valid")
 	}
 }
@@ -151,6 +151,47 @@ func TestReviewReportNormalize(t *testing.T) {
 	keep.Normalize()
 	if len(keep.RewriteInstructions) != 1 {
 		t.Error("Normalize must keep existing values")
+	}
+}
+
+func validReport() ReviewReport {
+	r := ReviewReport{
+		Score: 7, Verdict: VerdictPass, ExecutiveSummary: "ok",
+		SubScores:        SubScores{Pacing: 7, Dialogue: 7, Consistency: 7, ShowDontTell: 7},
+		ContinuityAlerts: []ContinuityAlert{{Severity: SeverityHigh}},
+		StyleCritiques:   []StyleCritique{{Category: CritiquePacing}},
+	}
+	r.Normalize()
+	return r
+}
+
+func TestReviewReportValidate(t *testing.T) {
+	if err := validReport().Validate(); err != nil {
+		t.Fatalf("valid report rejected: %v", err)
+	}
+	cases := map[string]func(*ReviewReport){
+		"score low":     func(r *ReviewReport) { r.Score = 0.5 },
+		"score high":    func(r *ReviewReport) { r.Score = 10.5 },
+		"verdict":       func(r *ReviewReport) { r.Verdict = "maybe" },
+		"empty verdict": func(r *ReviewReport) { r.Verdict = "" },
+		"subscore low":  func(r *ReviewReport) { r.SubScores.Dialogue = 0 },
+		"subscore high": func(r *ReviewReport) { r.SubScores.ShowDontTell = 11 },
+		"severity":      func(r *ReviewReport) { r.ContinuityAlerts[0].Severity = "low" },
+		"category":      func(r *ReviewReport) { r.StyleCritiques[0].Category = "tone" },
+	}
+	for name, mut := range cases {
+		r := validReport()
+		mut(&r)
+		if err := r.Validate(); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("%s: err = %v, want ErrInvalidInput", name, err)
+		}
+	}
+	for _, s := range []float64{1, 10} {
+		r := validReport()
+		r.Score = s
+		if err := r.Validate(); err != nil {
+			t.Errorf("score %v rejected: %v", s, err)
+		}
 	}
 }
 

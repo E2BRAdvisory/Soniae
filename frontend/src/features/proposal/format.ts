@@ -37,7 +37,18 @@ export function throughputText(
   return rate ? `≈ ${Math.round(rate)} token/s` : "";
 }
 
-export function stageLabel(job: Pick<SceneJob, "status" | "stage">): string {
+/**
+ * Stage of the job in Italian. With a Reviewer the iteration shows: «Revisione 1/3»
+ * (Auto-Refine, the cap is known: the first draft plus the refine passes), «Revisione 2»,
+ * «Riscrittura 2» (the refine pass n).
+ */
+export function stageLabel(
+  job: Pick<SceneJob, "status" | "stage"> & {
+    partial?: boolean;
+    iteration?: number;
+    maxLoops?: number | null;
+  },
+): string {
   switch (job.status) {
     case "starting":
       return "Avvio della generazione";
@@ -46,7 +57,7 @@ export function stageLabel(job: Pick<SceneJob, "status" | "stage">): string {
     case "failed":
       return "Non riuscito";
     case "completed":
-      return "Completato";
+      return job.partial ? "Parziale" : "Completato";
     default:
   }
   switch (job.stage) {
@@ -54,10 +65,15 @@ export function stageLabel(job: Pick<SceneJob, "status" | "stage">): string {
       return "Preparazione del contesto";
     case "writing":
       return "Scrittura";
-    case "reviewing":
-      return "Revisione";
-    case "refining":
-      return "Rifinitura";
+    case "reviewing": {
+      const n = (job.iteration ?? 0) + 1;
+      if (job.maxLoops != null) return `Revisione ${n}/${job.maxLoops + 1}`;
+      return n > 1 ? `Revisione ${n}` : "Revisione";
+    }
+    case "refining": {
+      const n = job.iteration ?? 1;
+      return job.maxLoops != null ? `Riscrittura ${n}/${job.maxLoops}` : `Riscrittura ${n}`;
+    }
     case "completed":
       return "Completato";
     default:

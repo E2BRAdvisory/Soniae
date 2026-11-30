@@ -18,9 +18,11 @@
  *  - title, editorial status and Story Bible tags are saved at once.
  */
 import { create } from "zustand";
-import { ProjectService, type Draft, type Node, type SceneStatus } from "../lib/backend";
+import { ProjectService, SceneStatus, StudioService, type Draft, type Node } from "../lib/backend";
 import { errorCode, messageForCode, userMessage } from "../lib/errors";
+import { findNode } from "../features/navigator/treeOps";
 import { useStatsStore } from "./statsStore";
+import { useSummaryStore } from "./summaryStore";
 import { useTreeStore } from "./treeStore";
 
 /** Inactivity before an autosave (FR-04, NFR resilience). */
@@ -59,6 +61,8 @@ interface SceneState {
   draftVersion: number;
   saveStatus: SaveStatus;
   saveError: string | null;
+  /** Epoch ms of the last successful draft save (status bar «Salvato Xs fa»); null until one happens. */
+  savedAt: number | null;
   conflict: ConflictState | null;
   notice: VersionNotice | null;
   /** Story Bible entries tagged on the open scene. */
@@ -67,6 +71,8 @@ interface SceneState {
   beatError: string | null;
   /** Last failure of a title, status or tag change (Italian message). */
   metaError: string | null;
+  /** ApproveScene is running (the Approva button is disabled). */
+  approving: boolean;
   /** Bumped when a revision may have been created: the Inspector reloads its list. */
   revisionsVersion: number;
   /**
@@ -99,8 +105,17 @@ interface SceneState {
   /** Saves the pending beat now. */
   flushBeat: () => Promise<boolean>;
   saveTitle: (title: string) => Promise<boolean>;
-  /** Changes the editorial status (the draft is saved first). */
+  /**
+   * Changes the editorial status (the draft is saved first). «Approvata» goes through
+   * approve(): ApproveScene is the only way to approve (ADR 0016).
+   */
   setStatus: (status: SceneStatus) => Promise<boolean>;
+  /**
+   * ApproveScene on the active revision: the status becomes Approvata, the text is
+   * frozen and the Summarizer starts (followed by summaryStore). False on failure,
+   * with the reason in metaError.
+   */
+  approve: () => Promise<boolean>;
   /** Tags or untags a Story Bible entry on the open scene. */
   linkBible: (bibleId: string, linked: boolean) => Promise<boolean>;
   /** A Story Bible entry was deleted: the backend removed its links. */
@@ -177,6 +192,7 @@ const INITIAL = {
   beatStatus: "saved" as BeatStatus,
   beatError: null,
   metaError: null,
+  approving: false,
   sceneId: null,
   node: null,
   loadStatus: "idle" as LoadStatus,
@@ -185,6 +201,7 @@ const INITIAL = {
   draftVersion: 0,
   saveStatus: "saved" as SaveStatus,
   saveError: null,
+  savedAt: null as number | null,
   conflict: null,
   locked: false,
   beatEmpty: true,
@@ -281,6 +298,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
           draftVersion: draft.draftVersion,
           saveStatus: more ? "dirty" : "saved",
           saveError: null,
+          savedAt: Date.now(),
         });
         if (more) scheduleSave();
         void useTreeStore.getState().refresh();
@@ -310,7 +328,12 @@ export const useSceneStore = create<SceneState>()((set, get) => {
       if (remote.contentMd === content) {
         // Someone saved the very same text: just adopt the new version.
         savedContent = content;
-        set({ draftVersion: remote.draftVersion, saveStatus: "saved", saveError: null });
+        set({
+          draftVersion: remote.draftVersion,
+          saveStatus: "saved",
+          saveError: null,
+          savedAt: Date.now(),
+        });
         return "ok";
       }
       set({
@@ -511,8 +534,60 @@ export const useSceneStore = create<SceneState>()((set, get) => {
         void useTreeStore.getState().refresh();
       }),
 
+    approve: async () => {
+      const id = get().sceneId;
+      if (!id || get().loadStatus !== "ready" || get().approving) return false;
+      // Approving freezes the stored draft: it must be up to date.
+      if (!(await flush())) {
+        set({
+          metaError:
+            "Il testo della scena non è stato salvato: la scena non è stata approvata. Riprova quando il salvataggio riesce.",
+        });
+        return false;
+      }
+      if (get().sceneId !== id) return false;
+      const e = epoch;
+      set({ metaError: null, approving: true });
+      try {
+        const res = await StudioService.ApproveScene(id, get().node?.activeRevisionId ?? "");
+        if (e !== epoch) return false;
+        useSummaryStore.getState().track(id, res.summaryJobId);
+        if (get().sceneId === id) {
+          const cur = get().node;
+          set({
+            node: cur
+              ? {
+                  ...cur,
+                  status: res.node.status,
+                  summary: res.node.summary,
+                  activeRevisionId: res.revision.id,
+                }
+              : res.node,
+            revisionsVersion: get().revisionsVersion + 1,
+          });
+        }
+        void useTreeStore.getState().refresh();
+        return true;
+      } catch (err) {
+        if (e !== epoch) return false;
+        if (errorCode(err) === "stale_base") {
+          set({
+            metaError:
+              "La revisione attiva è cambiata mentre approvavi: ho ricaricato la scena, controlla il testo e riprova.",
+          });
+          if (get().sceneId === id) void get().reloadScene();
+        } else {
+          set({ metaError: userMessage(err) });
+        }
+        return false;
+      } finally {
+        if (e === epoch) set({ approving: false });
+      }
+    },
+
     setStatus: async (status) => {
       if (!get().sceneId) return false;
+      if (status === SceneStatus.StatusApproved) return get().approve();
       // Approving snapshots the stored draft: it must be up to date.
       if (!(await flush())) {
         set({
@@ -536,6 +611,8 @@ export const useSceneStore = create<SceneState>()((set, get) => {
             : saved,
           revisionsVersion: get().revisionsVersion + 1,
         });
+        // Leaving «Approvata» drops the summaries (ADR 0008): so goes their feedback.
+        useSummaryStore.getState().clear(id);
         void useTreeStore.getState().refresh();
       });
     },
@@ -639,6 +716,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
         editorKey: s.editorKey + 1,
         saveStatus: "saved",
         saveError: null,
+        savedAt: Date.now(),
         revisionsVersion: s.revisionsVersion + 1,
       });
       void useTreeStore.getState().refresh();
@@ -690,4 +768,16 @@ export const useSceneStore = create<SceneState>()((set, get) => {
       set({ ...INITIAL, notice: null, revisionsVersion: 0 });
     },
   };
+});
+
+// The backend moves the status of a scene by itself (in_review when the Reviewer starts,
+// needs_revision after a generation on an approved scene, summaries cleared: ADR 0015):
+// the open scene follows the tree it reloads, so the Inspector never shows a stale status.
+useTreeStore.subscribe((s) => {
+  const cur = useSceneStore.getState();
+  if (!cur.sceneId || !cur.node) return;
+  const n = findNode(s.tree, cur.sceneId);
+  if (!n || (n.status === cur.node.status && n.summary === cur.node.summary)) return;
+  if (n.status !== SceneStatus.StatusApproved) useSummaryStore.getState().clear(cur.sceneId);
+  useSceneStore.setState({ node: { ...cur.node, status: n.status, summary: n.summary } });
 });

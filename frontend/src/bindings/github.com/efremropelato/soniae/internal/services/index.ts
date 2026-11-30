@@ -21,6 +21,7 @@ export {
 export type {
     AcceptMergeResult,
     AppFlushEvent,
+    ApproveSceneResult,
     ConfigChangedEvent,
     MenuEvent,
     OpenProjectInfo,

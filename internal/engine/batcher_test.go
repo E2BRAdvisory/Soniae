@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/efremropelato/soniae/internal/domain"
 )
 
 type chunkEvt struct{ delta, reasoning string }
@@ -14,8 +16,9 @@ type chunkRec struct {
 	evts []chunkEvt
 }
 
-func (r *chunkRec) Stage(string, string, Stage, int) {}
-func (r *chunkRec) Error(string, string, error)      {}
+func (r *chunkRec) Stage(string, string, Stage, int)                   {}
+func (r *chunkRec) Error(string, string, error)                        {}
+func (r *chunkRec) Report(string, string, string, domain.ReviewReport) {}
 func (r *chunkRec) Chunk(_, _, d, rs string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

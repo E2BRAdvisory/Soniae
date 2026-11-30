@@ -92,7 +92,7 @@ describe("start screen", () => {
 
     expect(ProjectService.OpenProject).toHaveBeenCalledWith("/p/romanzo.soniae");
     expect(
-      await screen.findByRole("heading", { name: "Il romanzo", level: 1 }),
+      await screen.findByRole("heading", { name: "Progetto: romanzo.soniae", level: 1 }),
     ).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Navigator" })).toBeInTheDocument();
     expect(screen.getByRole("main", { name: "Editor" })).toBeInTheDocument();
@@ -109,7 +109,9 @@ describe("start screen", () => {
     ProjectService.ChooseProjectToOpen.mockResolvedValueOnce("/p/altro.soniae");
     ProjectService.OpenProject.mockResolvedValue({ title: "Altro" });
     await userEvent.click(screen.getByRole("button", { name: "Apri progetto" }));
-    expect(await screen.findByRole("heading", { name: "Altro", level: 1 })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Progetto: altro.soniae", level: 1 }),
+    ).toBeInTheDocument();
   });
 
   it("«Nuovo progetto»: native dialog, then a dialog for the title, then CreateProject", async () => {
@@ -128,7 +130,7 @@ describe("start screen", () => {
 
     expect(ProjectService.CreateProject).toHaveBeenCalledWith("/p/Nuovo.soniae", "Titolo scelto");
     expect(
-      await screen.findByRole("heading", { name: "Titolo scelto", level: 1 }),
+      await screen.findByRole("heading", { name: "Progetto: Nuovo.soniae", level: 1 }),
     ).toBeInTheDocument();
   });
 
@@ -158,7 +160,7 @@ describe("start screen", () => {
     ProjectService.OpenProject.mockResolvedValue({ title: "Il romanzo" });
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: /Il romanzo/ }));
-    await screen.findByRole("heading", { name: "Il romanzo", level: 1 });
+    await screen.findByRole("heading", { name: "Progetto: romanzo.soniae", level: 1 });
 
     emit(EVENTS.projectChanged, { open: false, path: "", title: "" });
     expect(await screen.findByRole("button", { name: "Nuovo progetto" })).toBeInTheDocument();
@@ -170,7 +172,7 @@ describe("studio", () => {
   async function openStudio() {
     ProjectService.GetOpenProject.mockResolvedValue({ path: "/p/aperto.soniae", title: "Aperto" });
     render(<App />);
-    await screen.findByRole("heading", { name: "Aperto", level: 1 });
+    await screen.findByRole("heading", { name: "Progetto: aperto.soniae", level: 1 });
   }
 
   it("opens the Model Matrix window and reports failures", async () => {
@@ -181,6 +183,31 @@ describe("studio", () => {
     AppService.OpenModelMatrix.mockRejectedValueOnce(appError("internal"));
     await userEvent.click(screen.getByRole("button", { name: "Model Matrix" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/Errore interno/);
+  });
+
+  it("shows the project file name and its title, with the status bar at the bottom", async () => {
+    await openStudio();
+    expect(screen.getByText("Aperto")).toBeInTheDocument();
+    const bar = screen.getByRole("contentinfo", { name: "Barra di stato" });
+    expect(bar).toHaveTextContent("Libro: 0 parole");
+    expect(bar).toHaveTextContent("Writer: non configurato");
+  });
+
+  it("shows Diff v1/v2 and Export disabled, each with its milestone; Write + Review lives in the beat bar", async () => {
+    await openStudio();
+    const header = screen.getByRole("banner");
+    for (const [name, milestone] of [
+      ["Diff v1/v2", "M6"],
+      ["Export", "M9"],
+    ]) {
+      const btn = within(header).getByRole("button", { name });
+      expect(btn).toBeDisabled();
+      await userEvent.hover(btn.parentElement as HTMLElement);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(`Disponibile con ${milestone}`);
+      await userEvent.unhover(btn.parentElement as HTMLElement);
+    }
+    // No duplicate: «Write + Review» is only in the beat bar of the open scene.
+    expect(within(header).queryByRole("button", { name: "Write + Review" })).toBeNull();
   });
 
   it("focus mode hides Navigator and Inspector, and the panels can be collapsed", async () => {

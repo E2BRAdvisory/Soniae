@@ -20,6 +20,19 @@ type SceneContext struct {
 	// scene's chapter, in reading order; chapters without a summary are
 	// skipped (summaries are produced by the Summarizer from M5).
 	ChapterSummaries []ChapterSummary `json:"chapterSummaries"`
+	// ChapterTitle is the title of the scene's chapter.
+	ChapterTitle string `json:"chapterTitle"`
+	// SceneSummaries are the summaries of the approved scenes that come
+	// before the scene in its own chapter, in reading order; scenes without a
+	// summary are skipped (ADR 0008).
+	SceneSummaries []SceneSummary `json:"sceneSummaries"`
+}
+
+// SceneSummary is the summary of an approved scene, written by the Summarizer.
+type SceneSummary struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Summary string `json:"summary"`
 }
 
 // PreviousScene is the text the Writer continues from.

@@ -21,7 +21,18 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NodeType, SceneStatus, type TreeNode } from "../../lib/backend";
-import { ProjectService, appError, node, resetBackend, scene, treeNode } from "../../test/backend";
+import {
+  ProjectService,
+  appError,
+  bibleEntry,
+  node,
+  resetBackend,
+  scene,
+  treeNode,
+} from "../../test/backend";
+import { BibleCategory } from "../../lib/backend";
+import { useBibleStore } from "../../stores/bibleStore";
+import { useUiStore } from "../../stores/uiStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useSceneStore } from "../../stores/sceneStore";
 import { useTreeStore } from "../../stores/treeStore";
@@ -58,7 +69,11 @@ function fixture(): TreeNode[] {
   ];
 }
 
-const row = (name: string) => screen.getByRole("treeitem", { name });
+/** The row label ends with the job and the status («scena X, bozza»): match on the leading part. */
+const labelMatches = (name: string) => (accName: string) =>
+  accName === name || accName.startsWith(`${name},`);
+const row = (name: string) => screen.getByRole("treeitem", { name: labelMatches(name) });
+const queryRow = (name: string) => screen.queryByRole("treeitem", { name: labelMatches(name) });
 
 async function renderNavigator(tree = fixture()) {
   ProjectService.GetTree.mockResolvedValue(tree);
@@ -87,15 +102,29 @@ beforeEach(() => {
   useTreeStore.getState().reset();
   useSceneStore.getState().reset();
   usePipelineStore.getState().reset();
+  useBibleStore.getState().reset();
+  useUiStore.getState().reset();
 });
 
 describe("rendering", () => {
   it("shows acts, chapters and scenes with status badges and word counts", async () => {
     await renderNavigator();
     expect(screen.getAllByRole("treeitem")).toHaveLength(7);
+    // Marker and short badge; the full name is the accessible name (row label and badge).
     expect(within(row("scena Scena s1")).getByText("Bozza")).toBeInTheDocument();
-    expect(within(row("scena Scena s2")).getByText("In Revisione")).toBeInTheDocument();
-    expect(within(row("scena Scena s3")).getByText("Approvata")).toBeInTheDocument();
+    expect(within(row("scena Scena s1")).getByText("○")).toBeInTheDocument();
+    expect(within(row("scena Scena s2")).getByText("Rev")).toBeInTheDocument();
+    expect(within(row("scena Scena s2")).getByText("◐")).toBeInTheDocument();
+    expect(within(row("scena Scena s3")).getByText("OK")).toBeInTheDocument();
+    expect(within(row("scena Scena s3")).getByText("●")).toBeInTheDocument();
+    expect(screen.getByRole("treeitem", { name: "scena Scena s1, bozza" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("treeitem", { name: "scena Scena s2, in revisione" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("treeitem", { name: "scena Scena s3, approvata" })).toBeInTheDocument();
+    expect(
+      within(row("scena Scena s3")).getByRole("img", { name: "Approvata" }),
+    ).toBeInTheDocument();
     expect(within(row("scena Scena s1")).getByLabelText("120 parole")).toBeInTheDocument();
     // Containers show the sum of their scenes.
     expect(within(row("capitolo Capitolo c1")).getByLabelText("150 parole")).toBeInTheDocument();
@@ -108,7 +137,8 @@ describe("rendering", () => {
         chapter("c1", "a1", [sceneNode("s1", "c1", { status: SceneStatus.StatusNeedsRevision })]),
       ]),
     ]);
-    expect(screen.getByText("Da Rivedere")).toBeInTheDocument();
+    expect(screen.getByText("Rev")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Da Rivedere" })).toBeInTheDocument();
   });
 
   it("invites to create the first act when empty", async () => {
@@ -120,7 +150,7 @@ describe("rendering", () => {
   it("collapses and expands containers", async () => {
     await renderNavigator();
     await userEvent.click(screen.getByRole("button", { name: "Comprimi Capitolo c1" }));
-    expect(screen.queryByRole("treeitem", { name: "scena Scena s1" })).not.toBeInTheDocument();
+    expect(queryRow("scena Scena s1")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Espandi Capitolo c1" }));
     expect(row("scena Scena s1")).toBeInTheDocument();
   });
@@ -255,9 +285,7 @@ describe("deletion", () => {
     ProjectService.GetTree.mockResolvedValue([act("a2")]);
     await userEvent.click(within(dialog).getByRole("button", { name: "Elimina" }));
     expect(ProjectService.DeleteNode).toHaveBeenCalledWith("a1");
-    await waitFor(() =>
-      expect(screen.queryByRole("treeitem", { name: /Atto a1/ })).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(queryRow("atto Atto a1")).not.toBeInTheDocument());
   });
 
   it("does nothing when the dialog is canceled", async () => {
@@ -335,7 +363,7 @@ describe("keyboard", () => {
     await userEvent.keyboard("{ArrowDown}");
     expect(row("capitolo Capitolo c1")).toHaveFocus();
     await userEvent.keyboard("{ArrowLeft}");
-    expect(screen.queryByRole("treeitem", { name: "scena Scena s1" })).not.toBeInTheDocument();
+    expect(queryRow("scena Scena s1")).not.toBeInTheDocument();
     await userEvent.keyboard("{ArrowRight}");
     expect(row("scena Scena s1")).toBeInTheDocument();
     await userEvent.keyboard("{ArrowRight}");
@@ -552,5 +580,43 @@ describe("project change", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(useTreeStore.getState().tree).toEqual([]);
+  });
+});
+
+describe("Story Bible section", () => {
+  const entries = [
+    bibleEntry({ id: "p1", category: BibleCategory.BibleCharacter, name: "Anna" }),
+    bibleEntry({ id: "p2", category: BibleCategory.BibleCharacter, name: "Marco" }),
+    bibleEntry({ id: "l1", category: BibleCategory.BibleLocation, name: "La torre" }),
+  ];
+
+  it("shows the number of entries per category", async () => {
+    ProjectService.ListBible.mockResolvedValue(entries);
+    await renderNavigator();
+    await rtlAct(async () => {
+      await useBibleStore.getState().load();
+    });
+    const section = screen.getByRole("region", { name: "Story Bible" });
+    expect(
+      within(section).getByRole("button", { name: "Personaggi: 2 schede" }),
+    ).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Luoghi: 1 scheda" })).toBeInTheDocument();
+    expect(
+      within(section).getByRole("button", { name: "Lore e regole del mondo: 0 schede" }),
+    ).toBeInTheDocument();
+    expect(
+      within(section).getByRole("button", { name: "Cronologia: 0 schede" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the Bible view filtered on the clicked category", async () => {
+    ProjectService.ListBible.mockResolvedValue(entries);
+    await renderNavigator();
+    await rtlAct(async () => {
+      await useBibleStore.getState().load();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Luoghi: 1 scheda" }));
+    await waitFor(() => expect(useUiStore.getState().view).toBe("bible"));
+    expect(useBibleStore.getState().categoryFilter).toBe(BibleCategory.BibleLocation);
   });
 });

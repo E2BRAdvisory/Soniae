@@ -17,6 +17,24 @@ export const STATUS_COLOR: Record<SceneStatus, "default" | "info" | "warning" | 
   [SceneStatus.StatusApproved]: "success",
 };
 
+/** Status marker of the Navigator rows (wireframe): ● approved, ◐ under review, ○ draft. */
+export const STATUS_ICON: Record<SceneStatus, string> = {
+  [SceneStatus.$zero]: "",
+  [SceneStatus.StatusDraft]: "○",
+  [SceneStatus.StatusInReview]: "◐",
+  [SceneStatus.StatusNeedsRevision]: "◐",
+  [SceneStatus.StatusApproved]: "●",
+};
+
+/** Short badge next to the marker (the full label is the accessible name). */
+export const STATUS_BADGE: Record<SceneStatus, string> = {
+  [SceneStatus.$zero]: "",
+  [SceneStatus.StatusDraft]: "Bozza",
+  [SceneStatus.StatusInReview]: "Rev",
+  [SceneStatus.StatusNeedsRevision]: "Rev",
+  [SceneStatus.StatusApproved]: "OK",
+};
+
 export const TYPE_LABEL: Record<NodeType, string> = {
   [NodeType.$zero]: "",
   [NodeType.NodeAct]: "atto",

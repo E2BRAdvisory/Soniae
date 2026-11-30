@@ -17,6 +17,7 @@ import type {
   ProjectSettings,
   ProviderConfig,
   RoleMatrix,
+  ReviewReport,
   RoleProfile,
   Scene,
   TreeNode,
@@ -63,6 +64,8 @@ export const StudioService = {
   GetJob: vi.fn(),
   ListJobs: vi.fn(),
   AcceptMerge: vi.fn(),
+  ApproveScene: vi.fn(),
+  ListRevisionReviews: vi.fn(),
 };
 
 export const ProviderService = {
@@ -138,9 +141,24 @@ export function resetBackend(): void {
   AppService.OpenModelMatrix.mockResolvedValue(undefined);
   StudioService.CancelJob.mockResolvedValue(undefined);
   StudioService.ListJobs.mockResolvedValue([]);
+  StudioService.ListRevisionReviews.mockResolvedValue([]);
   ProviderService.ListProviders.mockResolvedValue([]);
   ProviderService.GetRoleMatrix.mockResolvedValue(roleMatrix());
   ProviderService.GetConfigWarnings.mockResolvedValue([]);
+}
+
+/** A Reviewer report (ADR 0014): score 6, needs refine, no findings. */
+export function reviewReport(over: Partial<ReviewReport> = {}): ReviewReport {
+  return {
+    score: 6,
+    verdict: "needs_refine" as ReviewReport["verdict"],
+    executive_summary: "Sintesi del Revisore.",
+    sub_scores: { pacing: 6, dialogue: 6, consistency: 6, show_dont_tell: 6 },
+    continuity_alerts: [],
+    style_critiques: [],
+    rewrite_instructions: [],
+    ...over,
+  };
 }
 
 export function roleMatrix(over: Partial<RoleMatrix> = {}): RoleMatrix {

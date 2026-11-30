@@ -9,7 +9,17 @@ vi.mock("../lib/events", async (orig) => ({
   onEvent: (await import("../test/backend")).onEvent,
 }));
 
-import { ProjectService, appError, draft, resetBackend, scene } from "../test/backend";
+import {
+  ProjectService,
+  StudioService,
+  appError,
+  draft,
+  node,
+  resetBackend,
+  scene,
+} from "../test/backend";
+import { SceneStatus } from "../lib/backend";
+import { useSummaryStore } from "./summaryStore";
 import { AUTOSAVE_DELAY_MS, registerEditorSource, useSceneStore } from "./sceneStore";
 import { useTreeStore } from "./treeStore";
 
@@ -42,6 +52,7 @@ beforeEach(() => {
   resetBackend();
   useSceneStore.getState().reset();
   useTreeStore.getState().reset();
+  useSummaryStore.getState().reset();
   ProjectService.SaveDraft.mockImplementation(
     async (i: { sceneId: string; contentMd: string; expectedVersion: number }) =>
       draft(i.sceneId, i.contentMd, i.expectedVersion + 1),
@@ -173,6 +184,37 @@ describe("autosave", () => {
     store().setContent("x", key);
     await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
     expect(ProjectService.GetTree).toHaveBeenCalled();
+  });
+});
+
+describe("savedAt", () => {
+  it("is null on load, set by a successful save, not by a failed one", async () => {
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
+    const key = await openReady("uno");
+    expect(store().savedAt).toBeNull();
+
+    store().setContent("uno due", key);
+    ProjectService.SaveDraft.mockRejectedValueOnce(appError("internal"));
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+    expect(store().saveStatus).toBe("error");
+    expect(store().savedAt).toBeNull();
+
+    vi.setSystemTime(new Date("2026-11-30T10:01:00Z"));
+    await store().flush();
+    expect(store().saveStatus).toBe("saved");
+    expect(store().savedAt).toBe(Date.parse("2026-11-30T10:01:00Z"));
+  });
+
+  it("does not leak into the next scene or project", async () => {
+    const key = await openReady("uno");
+    store().setContent("uno due", key);
+    await store().flush();
+    expect(store().savedAt).not.toBeNull();
+    ProjectService.GetScene.mockResolvedValueOnce(scene("s2", "altro", 1));
+    await store().openScene("s2");
+    expect(store().savedAt).toBeNull();
+    store().reset();
+    expect(store().savedAt).toBeNull();
   });
 });
 
@@ -385,5 +427,123 @@ describe("bumpRevisions", () => {
     expect(store().revisionsVersion).toBe(v);
     store().bumpRevisions("s1");
     expect(store().revisionsVersion).toBe(v + 1);
+  });
+});
+
+describe("approve (ADR 0016)", () => {
+  const approved = (activeRevisionId = "rA") =>
+    node({ id: "s1", status: SceneStatus.StatusApproved, activeRevisionId, summary: "" });
+
+  it("saves the draft, calls ApproveScene on the active revision and follows the summary job", async () => {
+    ProjectService.GetScene.mockResolvedValueOnce({
+      ...scene("s1", "uno", 1),
+      node: node({ id: "s1", activeRevisionId: "r0" }),
+    });
+    await store().openScene("s1");
+    const key = store().editorKey;
+    store().setBaseline("uno", key);
+    store().setContent("uno due", key);
+    StudioService.ApproveScene.mockResolvedValue({
+      node: approved("rNew"),
+      revision: { id: "rNew" },
+      summaryJobId: "sj1",
+    });
+    StudioService.GetJob.mockResolvedValue({ jobId: "sj1", sceneId: "s1", status: "running" });
+
+    expect(await store().approve()).toBe(true);
+
+    expect(ProjectService.SaveDraft.mock.invocationCallOrder[0]).toBeLessThan(
+      StudioService.ApproveScene.mock.invocationCallOrder[0],
+    );
+    expect(StudioService.ApproveScene).toHaveBeenCalledWith("s1", "r0");
+    expect(store().node).toMatchObject({ status: "approved", activeRevisionId: "rNew" });
+    expect(store().approving).toBe(false);
+    expect(useSummaryStore.getState().byScene.s1).toMatchObject({
+      jobId: "sj1",
+      status: "running",
+    });
+  });
+
+  it("setStatus(approved) is ApproveScene, never UpdateNode", async () => {
+    await openReady("uno");
+    StudioService.ApproveScene.mockResolvedValue({
+      node: approved(),
+      revision: { id: "rA" },
+      summaryJobId: "sj1",
+    });
+    StudioService.GetJob.mockResolvedValue({ jobId: "sj1", sceneId: "s1", status: "running" });
+    expect(await store().setStatus(SceneStatus.StatusApproved)).toBe(true);
+    expect(StudioService.ApproveScene).toHaveBeenCalledWith("s1", "");
+    expect(ProjectService.UpdateNode).not.toHaveBeenCalled();
+  });
+
+  it("does not approve when the draft cannot be saved", async () => {
+    const key = await openReady("uno");
+    store().setContent("uno due", key);
+    ProjectService.SaveDraft.mockRejectedValue(appError("internal"));
+    expect(await store().approve()).toBe(false);
+    expect(StudioService.ApproveScene).not.toHaveBeenCalled();
+    expect(store().metaError).toMatch(/non è stata approvata/);
+  });
+
+  it("scene_busy is shown in Italian and nothing changes", async () => {
+    await openReady("uno");
+    StudioService.ApproveScene.mockRejectedValue(appError("scene_busy"));
+    expect(await store().approve()).toBe(false);
+    expect(store().metaError).toBe("Sulla scena è già in corso una generazione.");
+    expect(store().node?.status).toBe(SceneStatus.StatusDraft);
+    expect(store().approving).toBe(false);
+    expect(useSummaryStore.getState().byScene).toEqual({});
+  });
+
+  it("stale_base reloads the scene and asks to try again", async () => {
+    await openReady("uno");
+    StudioService.ApproveScene.mockRejectedValue(appError("stale_base"));
+    ProjectService.GetScene.mockResolvedValueOnce(scene("s1", "testo remoto", 2));
+    expect(await store().approve()).toBe(false);
+    expect(store().metaError).toMatch(/revisione attiva è cambiata/);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ProjectService.GetScene).toHaveBeenCalledTimes(2);
+    expect(store().loadedContent).toBe("testo remoto");
+  });
+
+  it("one approval at a time", async () => {
+    await openReady("uno");
+    let finish: (v: unknown) => void = () => undefined;
+    StudioService.ApproveScene.mockReturnValueOnce(
+      new Promise((r) => {
+        finish = r;
+      }),
+    );
+    StudioService.GetJob.mockResolvedValue({ jobId: "sj1", sceneId: "s1", status: "running" });
+    const first = store().approve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store().approving).toBe(true);
+    expect(await store().approve()).toBe(false);
+    finish({ node: approved(), revision: { id: "rA" }, summaryJobId: "sj1" });
+    expect(await first).toBe(true);
+    expect(StudioService.ApproveScene).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaving «Approvata» by hand drops the summary feedback", async () => {
+    await openReady("uno");
+    useSummaryStore.setState({
+      byScene: {
+        s1: { jobId: "sj1", status: "completed", facts: [], error: null, errorCode: null },
+      },
+    });
+    ProjectService.UpdateNode.mockResolvedValue(
+      node({ id: "s1", status: SceneStatus.StatusDraft }),
+    );
+    await store().setStatus(SceneStatus.StatusDraft);
+    expect(useSummaryStore.getState().byScene).toEqual({});
+  });
+
+  it("follows the status the backend sets by itself (it reloads the tree)", async () => {
+    await openReady("uno");
+    useTreeStore.setState({
+      tree: [{ ...node({ id: "s1", status: SceneStatus.StatusInReview }), children: [] }],
+    });
+    expect(store().node?.status).toBe(SceneStatus.StatusInReview);
   });
 });

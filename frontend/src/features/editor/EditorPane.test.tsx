@@ -10,7 +10,17 @@ vi.mock("../../lib/events", async (orig) => ({
 }));
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { ProjectService, appError, draft, resetBackend, scene } from "../../test/backend";
+import { NodeType } from "../../lib/backend";
+import {
+  ProjectService,
+  appError,
+  draft,
+  node,
+  resetBackend,
+  scene,
+  treeNode,
+} from "../../test/backend";
+import { useRevisionsStore } from "../../stores/revisionsStore";
 import { AUTOSAVE_DELAY_MS, registerEditorSource, useSceneStore } from "../../stores/sceneStore";
 import { useStatsStore } from "../../stores/statsStore";
 import { useTreeStore } from "../../stores/treeStore";
@@ -72,6 +82,7 @@ beforeEach(async () => {
   useSceneStore.getState().reset();
   useTreeStore.getState().reset();
   useStatsStore.getState().reset();
+  useRevisionsStore.getState().reset();
   ProjectService.SaveDraft.mockImplementation(
     async (i: { sceneId: string; contentMd: string; expectedVersion: number }) =>
       draft(i.sceneId, i.contentMd, i.expectedVersion + 1),
@@ -97,23 +108,49 @@ describe("EditorPane", () => {
     expect(screen.getByRole("status", { name: "" })).toHaveTextContent("Salvato");
   });
 
-  it("shows live statistics: words (l'alba is 2), characters and reading time", async () => {
-    render(<EditorPane />);
-    await openScene("s1", "l'alba è bella");
-    await settle();
-    screen.getByRole("textbox");
-    expect(screen.getByLabelText("Statistiche del testo")).toHaveTextContent(
-      "4 parole · 14 battute · lettura ~1 min",
-    );
-
-    type("uno due tre quattro cinque");
-    // Debounced: nothing changes per keystroke...
-    expect(screen.getByLabelText("Statistiche del testo")).toHaveTextContent("4 parole");
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
+  it("heads the scene with Capitolo N — Scena M (Revisione vK) and shows the beat bar", async () => {
+    useTreeStore.setState({
+      tree: [
+        treeNode({ id: "a1", type: NodeType.NodeAct }, [
+          treeNode({ id: "c1", type: NodeType.NodeChapter, parentId: "a1" }, [
+            treeNode({ id: "s0", parentId: "c1" }),
+          ]),
+          treeNode({ id: "c2", type: NodeType.NodeChapter, parentId: "a1" }, [
+            treeNode({ id: "sx", parentId: "c2" }),
+            treeNode({ id: "s1", parentId: "c2" }),
+          ]),
+        ]),
+      ],
     });
-    expect(screen.getByLabelText("Statistiche del testo")).toHaveTextContent(
-      "5 parole · 26 battute",
+    ProjectService.GetScene.mockResolvedValueOnce({
+      node: node({ id: "s1", title: "Scena s1", beatPrompt: "Anna entra", activeRevisionId: "r2" }),
+      draft: draft("s1", "Ciao", 1),
+      bibleIds: null,
+    });
+    render(<EditorPane />);
+    await act(async () => {
+      await useSceneStore.getState().openScene("s1");
+    });
+    await settle();
+    // No revision list yet: no «Revisione».
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+      /^Capitolo 2 — Scena 2 · Scena s1$/,
+    );
+    expect(screen.getByRole("heading", { name: "BEAT SCENA 2.2" })).toBeInTheDocument();
+    expect(screen.getByText("Anna entra")).toBeInTheDocument();
+
+    act(() => {
+      useRevisionsStore.setState({
+        sceneId: "s1",
+        status: "ready",
+        items: [
+          { id: "r1", versionNum: 1 },
+          { id: "r2", versionNum: 3 },
+        ] as never,
+      });
+    });
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+      "Capitolo 2 — Scena 2 (Revisione v3)",
     );
   });
 

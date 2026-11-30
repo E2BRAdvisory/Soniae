@@ -32,6 +32,8 @@ interface BibleState {
   dirty: boolean;
   /** A selection waiting for the author to confirm discarding the changes. */
   pendingTarget: BibleTarget | undefined;
+  /** Category the list is restricted to (Navigator counters); null shows every category. */
+  categoryFilter: EntryCategory | null;
 
   load: () => Promise<void>;
   /** Shows an entry; with unsaved changes it asks first (pendingTarget). */
@@ -39,6 +41,7 @@ interface BibleState {
   confirmPending: () => void;
   cancelPending: () => void;
   setDirty: (dirty: boolean) => void;
+  setCategoryFilter: (category: EntryCategory | null) => void;
   /** Saves (creates when id is empty). Resolves the entry, or an error message. */
   save: (input: SaveEntryInput) => Promise<{ entry: BibleEntry } | { error: string }>;
   /** Deletes an entry (the backend removes its tags on scenes). Resolves null, or an error message. */
@@ -68,6 +71,7 @@ export const useBibleStore = create<BibleState>()((set, get) => ({
   target: null,
   dirty: false,
   pendingTarget: undefined,
+  categoryFilter: null,
 
   load: async () => {
     const e = epoch;
@@ -98,6 +102,8 @@ export const useBibleStore = create<BibleState>()((set, get) => ({
   cancelPending: () => set({ pendingTarget: undefined }),
 
   setDirty: (dirty) => set({ dirty }),
+
+  setCategoryFilter: (categoryFilter) => set({ categoryFilter }),
 
   save: async (input) => {
     const e = epoch;
@@ -158,6 +164,7 @@ export const useBibleStore = create<BibleState>()((set, get) => ({
       target: null,
       dirty: false,
       pendingTarget: undefined,
+      categoryFilter: null,
     });
   },
 }));

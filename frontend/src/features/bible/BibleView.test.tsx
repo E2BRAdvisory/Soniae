@@ -281,4 +281,22 @@ describe("BibleView", () => {
     expect(useBibleStore.getState().entries).toEqual([]);
     expect(useBibleStore.getState().status).toBe("idle");
   });
+
+  it("restricts the list to the category chosen in the Navigator until «Mostra tutte»", async () => {
+    const user = userEvent.setup();
+    await renderView();
+    useBibleStore.getState().setCategoryFilter(BibleCategory.BibleLocation);
+    expect(await screen.findByText("Filtro: Luoghi")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Personaggi" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Luoghi" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Mostra tutte" }));
+    expect(screen.getByRole("region", { name: "Personaggi" })).toBeInTheDocument();
+    expect(useBibleStore.getState().categoryFilter).toBeNull();
+  });
+
+  it("drops the filter when the project changes (reset)", () => {
+    useBibleStore.getState().setCategoryFilter(BibleCategory.BibleLore);
+    useBibleStore.getState().reset();
+    expect(useBibleStore.getState().categoryFilter).toBeNull();
+  });
 });

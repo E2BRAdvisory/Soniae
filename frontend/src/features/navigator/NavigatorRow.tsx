@@ -9,7 +9,7 @@ import {
   Typography,
 } from "@mui/material";
 import { NodeType, type TreeNode } from "../../lib/backend";
-import { STATUS_COLOR, STATUS_LABEL, TYPE_LABEL } from "./labels";
+import { STATUS_BADGE, STATUS_COLOR, STATUS_ICON, STATUS_LABEL, TYPE_LABEL } from "./labels";
 import { AddIcon, CheckCircleIcon, ChevronRightIcon, ExpandMoreIcon, MoreVertIcon } from "./icons";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { childTypeOf, displayWordCount, type DropZone } from "./treeOps";
@@ -114,6 +114,9 @@ function NavigatorRowImpl({
         ? "Proposta pronta"
         : null;
 
+  // Full status name for assistive technology; the row shows only the marker and a short badge.
+  const statusName = isScene && node.status ? STATUS_LABEL[node.status].toLowerCase() : "";
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     // Keys typed inside the rename field or on inner buttons are not row shortcuts.
     if (e.target !== e.currentTarget) return;
@@ -131,7 +134,7 @@ function NavigatorRowImpl({
       aria-setsize={setSize}
       aria-expanded={expanded}
       aria-selected={isScene ? selected : undefined}
-      aria-label={`${TYPE_LABEL[node.type]} ${node.title}${jobBadge ? `, ${jobBadge.toLowerCase()}` : ""}`}
+      aria-label={`${TYPE_LABEL[node.type]} ${node.title}${jobBadge ? `, ${jobBadge.toLowerCase()}` : ""}${statusName ? `, ${statusName}` : ""}`}
       data-node-id={node.id}
       tabIndex={tabbable ? 0 : -1}
       draggable={!renaming}
@@ -237,10 +240,25 @@ function NavigatorRowImpl({
       {isScene && node.status && (
         <Chip
           size="small"
-          label={STATUS_LABEL[node.status]}
+          label={STATUS_BADGE[node.status]}
+          role="img"
+          aria-label={STATUS_LABEL[node.status]}
+          title={STATUS_LABEL[node.status]}
+          icon={
+            <Box component="span" aria-hidden sx={{ fontSize: "0.75rem", lineHeight: 1 }}>
+              {STATUS_ICON[node.status]}
+            </Box>
+          }
           color={STATUS_COLOR[node.status]}
           variant="outlined"
-          sx={{ height: 20, fontSize: "0.7rem", flexShrink: 1, minWidth: 0, maxWidth: 84 }}
+          sx={{
+            height: 20,
+            fontSize: "0.7rem",
+            flexShrink: 1,
+            minWidth: 0,
+            maxWidth: 84,
+            "& .MuiChip-icon": { ml: 0.75, mr: -0.25 },
+          }}
         />
       )}
       <Typography

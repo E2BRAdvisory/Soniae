@@ -10,9 +10,13 @@ const (
 	ModeWriter       PipelineMode = "writer"
 	ModeWriterReview PipelineMode = "writer_review"
 	ModeAutoRefine   PipelineMode = "auto_refine"
+	// ModeSummarize is the mode of the Summarizer job started by ApproveScene
+	// (ADR 0016). It is not valid input of RunScenePipeline.
+	ModeSummarize PipelineMode = "summarize"
 )
 
-// Valid reports whether m is a known pipeline mode.
+// Valid reports whether m is a pipeline mode a client can start (ModeSummarize
+// only exists as the mode of the job ApproveScene starts).
 func (m PipelineMode) Valid() bool {
 	switch m {
 	case ModeWriter, ModeWriterReview, ModeAutoRefine:
@@ -48,10 +52,20 @@ type JobInfo struct {
 	SnapshotRevisionID string `json:"snapshotRevisionId"`
 	// RevisionID is the AI revision produced by the job (not active).
 	RevisionID string `json:"revisionId"`
+	// Partial is true when RevisionID holds the incomplete text of a job that
+	// was canceled or failed mid-stream (ADR 0015).
+	Partial bool `json:"partial"`
 	// Model is the model that generated the revision.
 	Model string `json:"model"`
 	// Truncated is true when the model stopped for the output-token limit.
 	Truncated bool `json:"truncated"`
 	// ErrorCode is the AppError code of a failed job ("" otherwise).
 	ErrorCode string `json:"errorCode"`
+	// Iteration is the Auto-Refine iteration the job has reached (0 for the
+	// first draft, up to RefineMaxLoops).
+	Iteration int `json:"iteration"`
+	// Facts are the facts the Summarizer extracted from the approved scene
+	// (ADR 0016). They are shown to the author and never written to the
+	// Story Bible. Never nil.
+	Facts []string `json:"facts"`
 }

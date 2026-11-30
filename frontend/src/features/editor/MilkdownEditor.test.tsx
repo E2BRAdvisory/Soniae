@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material";
 import { theme } from "../../app/theme";
+import { useReviewerStore } from "../../stores/reviewerStore";
 import MilkdownEditor from "./MilkdownEditor";
 
 // Smoke test of the real Crepe editor under jsdom: it mounts, reports the
@@ -52,5 +53,43 @@ describe("MilkdownEditor (real Crepe)", () => {
     unmount();
     await new Promise((r) => setTimeout(r, 300));
     expect(onReady).not.toHaveBeenCalled();
+  });
+
+  it("highlights a Reviewer quote with a decoration, reports the matches and stops on unmount", async () => {
+    useReviewerStore.getState().reset();
+    const onReady = vi.fn();
+    const onChange = vi.fn();
+    const { container, unmount } = render(
+      <ThemeProvider theme={theme}>
+        <MilkdownEditor
+          initialValue={"Marta aprì la porta.\n\nFuori pioveva forte."}
+          editorKey={1}
+          onChange={onChange}
+          onReady={onReady}
+          readOnly
+        />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(onReady).toHaveBeenCalledTimes(1), { timeout: 5000 });
+
+    act(() => useReviewerStore.getState().requestHighlight(["APRÌ  la porta", "pioveva forte"]));
+    await waitFor(() =>
+      expect(
+        [...container.querySelectorAll(".soniae-quote-highlight")].map((e) => e.textContent),
+      ).toEqual(["aprì la porta", "pioveva forte"]),
+    );
+    expect(useReviewerStore.getState().highlightMatches).toBe(2);
+    // A decoration is not an edit: the text of the author is untouched.
+    expect(onChange).not.toHaveBeenCalled();
+
+    act(() => useReviewerStore.getState().requestHighlight(["frase che non c'è"]));
+    await waitFor(() => expect(useReviewerStore.getState().highlightMatches).toBe(0));
+    expect(container.querySelector(".soniae-quote-highlight")).toBeNull();
+
+    act(() => useReviewerStore.getState().clearHighlight());
+    unmount();
+    // After unmount the subscription is gone: a request is not applied anywhere.
+    act(() => useReviewerStore.getState().requestHighlight(["porta"]));
+    expect(useReviewerStore.getState().highlightMatches).toBeNull();
   });
 });

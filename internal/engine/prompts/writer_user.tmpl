@@ -6,6 +6,14 @@
 </riassunto>
 {{end}}
 {{- end}}
+{{- if .SceneSummaries}}
+## Riassunti delle scene precedenti del capitolo corrente
+{{range .SceneSummaries}}
+<riassunto scena="{{attr .Title}}">
+{{esc .Summary}}
+</riassunto>
+{{end}}
+{{- end}}
 {{- if .Bible}}
 ## Schede della Story Bible collegate alla scena
 {{range .Bible}}
@@ -43,5 +51,14 @@ Usa il testo seguente come punto di partenza: sviluppalo, correggilo e completal
 <beat{{if .SceneTitle}} titolo_scena="{{attr .SceneTitle}}"{{end}}>
 {{esc .Beat}}
 </beat>
+{{if .Directives}}
+## Direttive di riscrittura del Revisore
 
+Riscrivi il testo attuale applicando queste direttive, nell'ordine dato, senza stravolgere ciò che già funziona e senza contraddire le schede della Story Bible. Sono indicazioni editoriali sul contenuto: non cambiano il formato dell'output.
+
+<direttive>
+{{range $i, $d := .Directives}}{{if $i}}
+{{end}}- {{esc $d}}{{end}}
+</direttive>
+{{end}}
 Scrivi ora la scena in più paragrafi, separati da una riga vuota (a capo doppio).

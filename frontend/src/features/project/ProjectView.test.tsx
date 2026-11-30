@@ -140,7 +140,7 @@ describe("ProjectView metadata", () => {
 });
 
 describe("ProjectView pipeline settings", () => {
-  it("shows the settings and the note that the Reviewer is not active yet", async () => {
+  it("shows the settings and the note on how the Reviewer uses them", async () => {
     ProjectService.GetProjectSettings.mockResolvedValue(
       settings({ reviewCriteria: [{ name: "Ritmo", weight: 2 }] }),
     );
@@ -149,13 +149,26 @@ describe("ProjectView pipeline settings", () => {
     expect(within(pipeline).getByLabelText("Soglia di Auto-Refine")).toHaveValue(7);
     expect(within(pipeline).getByLabelText("Cicli massimi di Auto-Refine")).toHaveValue(2);
     expect(within(pipeline).getByLabelText("Nome del criterio")).toHaveValue("Ritmo");
-    expect(pipeline).toHaveTextContent("Il Revisore non è ancora attivo");
+    expect(pipeline).toHaveTextContent("rubrica del Revisore");
   });
 
   it("treats null criteria as an empty list", async () => {
     ProjectService.GetProjectSettings.mockResolvedValue(settings({ reviewCriteria: null }));
     const { pipeline } = await renderView();
     expect(within(pipeline).getByText(/Nessun criterio/)).toBeInTheDocument();
+  });
+
+  it("explains the context limit: at most N paragraphs, within ~800 tokens", async () => {
+    const user = userEvent.setup();
+    const { pipeline } = await renderView();
+    expect(pipeline).toHaveTextContent(
+      "Al massimo 3 paragrafi finali della scena precedente, entro ~800 token.",
+    );
+    const paragraphs = within(pipeline).getByLabelText("Paragrafi di contesto");
+    await user.clear(paragraphs);
+    expect(pipeline).toHaveTextContent("Al massimo N paragrafi finali");
+    await user.type(paragraphs, "5");
+    expect(pipeline).toHaveTextContent("Al massimo 5 paragrafi finali");
   });
 
   it("validates ranges and criteria before saving", async () => {

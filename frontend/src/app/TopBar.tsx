@@ -12,15 +12,24 @@ import {
 } from "@mui/material";
 import { AppService } from "../lib/backend";
 import { userMessage } from "../lib/errors";
+import { projectFileName } from "../lib/format";
 import { FocusIcon, ViewSidebarIcon } from "../features/navigator/icons";
 import { useProjectStore } from "../stores/projectStore";
 import { useUiStore, type StudioView } from "../stores/uiStore";
 import { VIEW_TABS } from "./views";
 import { switchView } from "./viewActions";
 
-/** Top bar: project title, panel toggles, focus mode and the Model Matrix window. */
+/** Actions shown ahead of their milestone: visible but disabled, the tooltip says when (ADR 0017). */
+const UPCOMING_ACTIONS = [
+  { label: "Diff v1/v2", milestone: "M6" },
+  { label: "Export", milestone: "M9" },
+] as const;
+
+/** Top bar: project file, panel toggles, focus mode and the Model Matrix window. */
 export function TopBar() {
   const title = useProjectStore((s) => s.project?.title ?? "");
+  const path = useProjectStore((s) => s.project?.path ?? "");
+  const fileName = path ? projectFileName(path) : title;
   const closeProject = useProjectStore((s) => s.closeProject);
   const busy = useProjectStore((s) => s.busy);
   const focusMode = useUiStore((s) => s.focusMode);
@@ -60,9 +69,30 @@ export function TopBar() {
             </IconButton>
           </span>
         </Tooltip>
-        <Typography variant="subtitle1" component="h1" noWrap sx={{ flex: 1, minWidth: 0 }}>
-          {title}
-        </Typography>
+        <Stack direction="row" spacing={1} sx={{ flex: 1, minWidth: 0, alignItems: "baseline" }}>
+          <Typography
+            variant="subtitle1"
+            component="h1"
+            noWrap
+            sx={{ flexShrink: 0, maxWidth: "60%" }}
+          >
+            Progetto: {fileName}
+          </Typography>
+          {title && title !== fileName && (
+            <Typography variant="body2" color="text.secondary" noWrap>
+              {title}
+            </Typography>
+          )}
+        </Stack>
+        {UPCOMING_ACTIONS.map((a) => (
+          <Tooltip key={a.label} title={`Disponibile con ${a.milestone}`}>
+            <span>
+              <Button size="small" disabled>
+                {a.label}
+              </Button>
+            </span>
+          </Tooltip>
+        ))}
         <Tabs
           value={view}
           onChange={(_e, next: StudioView) => void switchView(next)}

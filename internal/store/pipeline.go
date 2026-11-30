@@ -15,6 +15,7 @@ const bibleCategoryOrder = `CASE b.category WHEN 'character' THEN 0 WHEN 'locati
 
 type flatNode struct {
 	id, title, summary string
+	status             string
 	typ                domain.NodeType
 	parent             string // "" for acts
 }
@@ -22,7 +23,7 @@ type flatNode struct {
 // readingOrder flattens the manuscript (acts, chapters, scenes by sort_order)
 // into reading order. The result holds every node, parents before children.
 func readingOrder(ctx context.Context, q querier) ([]flatNode, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, COALESCE(parent_id, ''), node_type, title, summary
+	rows, err := q.QueryContext(ctx, `SELECT id, COALESCE(parent_id, ''), node_type, title, summary, COALESCE(status, '')
 		FROM manuscript_nodes ORDER BY sort_order, id`)
 	if err != nil {
 		return nil, err
@@ -31,7 +32,7 @@ func readingOrder(ctx context.Context, q querier) ([]flatNode, error) {
 	children := map[string][]flatNode{}
 	for rows.Next() {
 		var n flatNode
-		if err := rows.Scan(&n.id, &n.parent, &n.typ, &n.title, &n.summary); err != nil {
+		if err := rows.Scan(&n.id, &n.parent, &n.typ, &n.title, &n.summary, &n.status); err != nil {
 			return nil, err
 		}
 		children[n.parent] = append(children[n.parent], n)
@@ -103,11 +104,21 @@ func (s *Store) LoadSceneContext(ctx context.Context, sceneID string) (domain.Sc
 		}
 		// Chapters before the scene's own chapter, in reading order.
 		out.ChapterSummaries = []domain.ChapterSummary{}
+		out.SceneSummaries = []domain.SceneSummary{}
 		parent := out.Scene.ParentID
 		for _, n := range order[:pos] {
-			if n.typ == domain.NodeChapter && n.summary != "" && (parent == nil || n.id != *parent) {
+			switch {
+			case n.typ == domain.NodeChapter && parent != nil && n.id == *parent:
+				out.ChapterTitle = n.title
+			case n.typ == domain.NodeChapter && n.summary != "":
 				out.ChapterSummaries = append(out.ChapterSummaries,
 					domain.ChapterSummary{ID: n.id, Title: n.title, Summary: n.summary})
+			case n.typ == domain.NodeScene && n.summary != "" && n.status == string(domain.StatusApproved) &&
+				parent != nil && n.parent == *parent:
+				// Approved scenes before this one in its own chapter
+				// (ADR 0008: a scene that is not approved is not summarized).
+				out.SceneSummaries = append(out.SceneSummaries,
+					domain.SceneSummary{ID: n.id, Title: n.title, Summary: n.summary})
 			}
 		}
 		return nil

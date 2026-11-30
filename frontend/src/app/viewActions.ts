@@ -1,3 +1,4 @@
+import type { EntryCategory } from "../features/bible/schema";
 import { useBibleStore } from "../stores/bibleStore";
 import { useSceneStore } from "../stores/sceneStore";
 import { useUiStore, type StudioView } from "../stores/uiStore";
@@ -23,7 +24,16 @@ export async function switchView(view: StudioView): Promise<boolean> {
   return true;
 }
 
+/** Opens the Story Bible view restricted to one category (Navigator counters). */
+export async function openBibleCategory(category: EntryCategory): Promise<void> {
+  if (await switchView("bible")) useBibleStore.getState().setCategoryFilter(category);
+}
+
 /** Opens a Story Bible entry in the Story Bible view (from an Inspector tag). */
 export async function openBibleEntry(id: string): Promise<void> {
-  if (await switchView("bible")) useBibleStore.getState().select({ id });
+  if (await switchView("bible")) {
+    // The entry must be visible in the list: drop a category restriction left over.
+    useBibleStore.getState().setCategoryFilter(null);
+    useBibleStore.getState().select({ id });
+  }
 }

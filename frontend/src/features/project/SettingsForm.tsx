@@ -92,11 +92,11 @@ export function SettingsForm({ settings }: { settings: ProjectSettings }) {
           value={form.contextParagraphs}
           onChange={(e) => set({ contextParagraphs: e.target.value })}
           slotProps={{ htmlInput: { min: 0, max: MAX_CONTEXT_PARAGRAPHS, step: 1 } }}
-          helperText="Quanti paragrafi finali della scena precedente entrano nel prompt."
+          helperText={`Al massimo ${/^\d+$/.test(form.contextParagraphs.trim()) ? form.contextParagraphs.trim() : "N"} paragrafi finali della scena precedente, entro ~800 token.`}
         />
         <Alert severity="info" role="note">
-          Il Revisore non è ancora attivo: soglia, cicli e criteri vengono salvati ma per ora non
-          hanno effetto sulla generazione.
+          Soglia e cicli valgono per «Write + Review» con Auto-Refine; i criteri pesati entrano
+          nella rubrica del Revisore.
         </Alert>
         <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
           <TextField

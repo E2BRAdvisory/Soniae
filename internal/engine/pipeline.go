@@ -85,9 +85,8 @@ func New(src SceneSource, sink RevisionSink, res Resolver, lst Listener, opts ..
 }
 
 // Start launches the pipeline of a scene and returns its job ID at once.
-// Only domain.ModeWriter exists in M3: the other valid modes return
-// domain.ErrModeNotAvailable. A scene runs one job at a time
-// (domain.ErrSceneBusy).
+// The mode picks how far it goes: the Writer alone, Writer and Reviewer, or
+// Auto-Refine. A scene runs one job at a time (domain.ErrSceneBusy).
 func (e *Engine) Start(sceneID string, mode domain.PipelineMode) (string, error) {
 	if strings.TrimSpace(sceneID) == "" {
 		return "", fmt.Errorf("%w: empty scene ID", domain.ErrInvalidInput)
@@ -95,37 +94,54 @@ func (e *Engine) Start(sceneID string, mode domain.PipelineMode) (string, error)
 	if !mode.Valid() {
 		return "", fmt.Errorf("%w: unknown pipeline mode %q", domain.ErrInvalidInput, mode)
 	}
-	if mode != domain.ModeWriter {
-		return "", fmt.Errorf("%w: %s", domain.ErrModeNotAvailable, mode)
+	ctx, j, err := e.newJob(sceneID, mode, true)
+	if err != nil {
+		return "", err
 	}
+	go e.run(ctx, j, e.runPipeline)
+	return j.info.JobID, nil
+}
 
+// newJob registers a job and reserves its scene. With publish false the job
+// stays invisible (not in Job and Jobs, not cancelable) until the caller
+// publishes it with e.jobs.Store; abandon undoes the reservation.
+func (e *Engine) newJob(sceneID string, mode domain.PipelineMode, publish bool) (context.Context, *job, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	j := &job{cancel: cancel, info: domain.JobInfo{
 		JobID: domain.NewID(), SceneID: sceneID, Mode: mode,
 		Stage: string(StageAssembling), Status: domain.JobRunning, StartedAt: e.clock.Now(),
+		Facts: []string{},
 	}}
 
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.closed {
-		e.mu.Unlock()
 		cancel()
-		return "", ErrShutdown
+		return nil, nil, ErrShutdown
 	}
 	if _, ok := e.busy[sceneID]; ok {
-		e.mu.Unlock()
 		cancel()
-		return "", fmt.Errorf("%w: scene %s", domain.ErrSceneBusy, sceneID)
+		return nil, nil, fmt.Errorf("%w: scene %s", domain.ErrSceneBusy, sceneID)
 	}
 	e.busy[sceneID] = j.info.JobID
-	e.jobs.Store(j.info.JobID, j)
+	if publish {
+		e.jobs.Store(j.info.JobID, j)
+	}
 	e.wg.Add(1)
-	e.mu.Unlock()
-
-	go e.run(ctx, j)
-	return j.info.JobID, nil
+	return ctx, j, nil
 }
 
-// Cancel stops a job: the stream is closed at once and no revision is saved.
+// abandon releases a job that never started.
+func (e *Engine) abandon(j *job) {
+	j.cancel()
+	e.mu.Lock()
+	delete(e.busy, j.info.SceneID)
+	e.mu.Unlock()
+	e.wg.Done()
+}
+
+// Cancel stops a job: the stream or the provider call is closed at once. Text
+// already streamed is kept as a non-active partial revision (ADR 0015).
 // It returns domain.ErrNotFound for an unknown job and is a no-op for a job
 // that already ended.
 func (e *Engine) Cancel(jobID string) error {
@@ -185,27 +201,53 @@ func (e *Engine) Shutdown() {
 }
 
 // run executes a job and settles its final state.
-func (e *Engine) run(ctx context.Context, j *job) {
+func (e *Engine) run(ctx context.Context, j *job, body func(context.Context, *job) error) {
 	defer e.wg.Done()
 	defer j.cancel() // release the context resources
-	err := e.safeWriter(ctx, j)
+	err := safely(ctx, j, body)
+	e.settleScene(ctx, j)
 	e.conclude(ctx, j, err)
 }
 
-func (e *Engine) safeWriter(ctx context.Context, j *job) (err error) {
+func safely(ctx context.Context, j *job, body func(context.Context, *job) error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("pipeline panic: %v", r)
 		}
 	}()
-	return e.runWriter(ctx, j)
+	return body(ctx, j)
+}
+
+// settleScene leaves the scene in needs_revision when the job produced a
+// proposal, whatever its outcome (ADR 0015: the author has something to
+// decide). It runs before the job is concluded, ignores the job context and
+// never fails the job.
+func (e *Engine) settleScene(ctx context.Context, j *job) {
+	info := j.snapshot()
+	if info.Mode == domain.ModeSummarize || info.RevisionID == "" {
+		return
+	}
+	e.transition(context.WithoutCancel(ctx), info, domain.StatusNeedsRevision)
+}
+
+// transition applies an automatic status change. A scene deleted in the
+// meantime is ignored; any other failure is logged: the status is a
+// convenience, it must not fail the job.
+func (e *Engine) transition(ctx context.Context, info domain.JobInfo, to domain.SceneStatus) {
+	err := e.sink.TransitionScene(ctx, info.SceneID, to)
+	switch {
+	case err == nil:
+	case errors.Is(err, domain.ErrNotFound):
+		slog.Info("scene status not updated: scene no longer exists", "job", info.JobID, "scene", info.SceneID)
+	default:
+		slog.Warn("scene status transition failed", "job", info.JobID, "to", to, "error", err)
+	}
 }
 
 // conclude records the outcome, frees the scene and notifies the Listener.
 // The job is already settled when the Listener hears about it, so a client
 // that reacts to the event can query or restart the scene at once.
 func (e *Engine) conclude(ctx context.Context, j *job, err error) {
-	info := j.snapshot()
 	if err != nil && ctx.Err() != nil {
 		err = context.Canceled
 	}
@@ -225,6 +267,7 @@ func (e *Engine) conclude(ctx context.Context, j *job, err error) {
 			}
 		}
 	})
+	info := j.snapshot()
 
 	e.mu.Lock()
 	delete(e.busy, info.SceneID)
@@ -239,22 +282,30 @@ func (e *Engine) conclude(ctx context.Context, j *job, err error) {
 		e.lst.Error(info.JobID, info.SceneID, err)
 		return
 	}
-	e.lst.Stage(info.JobID, info.SceneID, StageCompleted, 0)
+	e.lst.Stage(info.JobID, info.SceneID, StageCompleted, info.Iteration)
 }
 
-func (e *Engine) setStage(j *job, s Stage) {
-	j.update(func(i *domain.JobInfo) { i.Stage = string(s) })
+func (e *Engine) setStage(j *job, s Stage, iteration int) {
+	j.update(func(i *domain.JobInfo) {
+		i.Stage = string(s)
+		i.Iteration = iteration
+	})
 	info := j.snapshot()
-	e.lst.Stage(info.JobID, info.SceneID, s, 0)
+	e.lst.Stage(info.JobID, info.SceneID, s, iteration)
 }
 
-// runWriter is the Writer state machine: assembling, writing, save.
-func (e *Engine) runWriter(ctx context.Context, j *job) error {
+// stageErr prefixes a failure with its stage and keeps the cause matchable.
+func stageErr(stage string, err error) error { return fmt.Errorf("%s: %w", stage, err) }
+
+// runPipeline is the pipeline state machine: assembling, writing, and for
+// the review modes reviewing and refining (FR-03.3, FR-03.4).
+func (e *Engine) runPipeline(ctx context.Context, j *job) error {
 	info := j.snapshot()
 	sceneID := info.SceneID
+	withReview := info.Mode != domain.ModeWriter
 
 	// Assembling.
-	e.setStage(j, StageAssembling)
+	e.setStage(j, StageAssembling, 0)
 	sc, err := e.src.LoadSceneContext(ctx, sceneID)
 	if err != nil {
 		return fmt.Errorf("assembling: load scene context: %w", err)
@@ -265,6 +316,14 @@ func (e *Engine) runWriter(ctx context.Context, j *job) error {
 	prov, profile, err := e.res.Resolve(domain.RoleWriter)
 	if err != nil {
 		return fmt.Errorf("assembling: resolve writer: %w", err)
+	}
+	// A review mode fails here, before the Writer spends anything, when the
+	// Reviewer is not configured.
+	var rv reviewer
+	if withReview {
+		if rv.prov, rv.profile, err = e.res.Resolve(domain.RoleReviewer); err != nil {
+			return fmt.Errorf("assembling: resolve reviewer: %w", err)
+		}
 	}
 	prompt, report, err := Pack(sc, profile)
 	if err != nil {
@@ -306,38 +365,109 @@ func (e *Engine) runWriter(ctx context.Context, j *job) error {
 	}
 
 	// Writing.
-	e.setStage(j, StageWriting)
-	req := llm.Request{Messages: []llm.Message{
-		{Role: llm.RoleSystem, Content: prompt.System},
-		{Role: llm.RoleUser, Content: prompt.User},
-	}}
-	llm.ApplyProfile(&req, profile)
-
-	res, err := e.stream(ctx, prov, req, info)
+	e.setStage(j, StageWriting, 0)
+	gen := generation{prov: prov, profile: profile, author: domain.AuthorWriterAI, prompt: prompt, promptTokens: report.PromptTokens}
+	rev, text, err := e.generate(ctx, j, gen, "writing")
 	if err != nil {
-		return fmt.Errorf("writing: %w", err)
+		return err
+	}
+	if !withReview {
+		return nil
+	}
+
+	// Reviewing and, in Auto-Refine, refining. The review of iteration n
+	// judges the text of pass n; a refine pass n+1 starts only when the
+	// score is under the threshold and n is under the loop cap.
+	maxLoops := min(max(sc.Settings.RefineMaxLoops, 0), domain.MaxRefineLoops)
+	for iteration := 0; ; iteration++ {
+		e.setStage(j, StageReviewing, iteration)
+		if iteration == 0 {
+			e.transition(ctx, info, domain.StatusInReview)
+		}
+		rep, err := e.review(ctx, j, rv, sc, text, rev.ID)
+		if err != nil {
+			return err
+		}
+		if info.Mode != domain.ModeAutoRefine || rep.Score >= sc.Settings.RefineThreshold || iteration >= maxLoops {
+			return nil
+		}
+
+		e.setStage(j, StageRefining, iteration+1)
+		rsc := sc
+		rsc.Draft.ContentMD = text
+		rprompt, rreport, err := PackRefine(rsc, profile, refineDirectives(rep))
+		if err != nil {
+			return stageErr("refining", err)
+		}
+		gen = generation{prov: prov, profile: profile, author: domain.AuthorRefineAI, prompt: rprompt, promptTokens: rreport.PromptTokens}
+		if rev, text, err = e.generate(ctx, j, gen, "refining"); err != nil {
+			return err
+		}
+	}
+}
+
+// refineDirectives turns a report into the ordered directives of a refine
+// pass: the Reviewer's rewrite instructions first, then the continuity
+// conflicts, then the style suggestions.
+func refineDirectives(r domain.ReviewReport) []string {
+	var out []string
+	out = append(out, r.RewriteInstructions...)
+	for _, a := range r.ContinuityAlerts {
+		out = append(out, fmt.Sprintf("Continuità (%s): %s (passo: «%s»)", a.Severity, a.ConflictReason, a.QuoteExcerpt))
+	}
+	for _, c := range r.StyleCritiques {
+		out = append(out, fmt.Sprintf("Stile (%s): %s (passo: «%s»)", c.Category, c.Suggestion, c.QuoteExcerpt))
+	}
+	return out
+}
+
+// generation is one Writer call: the first draft or a refine pass.
+type generation struct {
+	prov         llm.Provider
+	profile      domain.RoleProfile
+	author       domain.AuthorType
+	prompt       Prompt
+	promptTokens int
+}
+
+// generate streams the Writer, saves the result as a new non-active
+// revision of the given author and accounts the call. stage names the stage
+// in error messages. A canceled or failed stream keeps the text it produced
+// as a partial revision (ADR 0015).
+func (e *Engine) generate(ctx context.Context, j *job, g generation, stage string) (domain.Revision, string, error) {
+	info := j.snapshot()
+	req := llm.Request{Messages: []llm.Message{
+		{Role: llm.RoleSystem, Content: g.prompt.System},
+		{Role: llm.RoleUser, Content: g.prompt.User},
+	}}
+	llm.ApplyProfile(&req, g.profile)
+
+	res, err := e.stream(ctx, g.prov, req, info)
+	if err != nil {
+		e.savePartial(ctx, j, g.author, g.profile.Model, res.text)
+		return domain.Revision{}, "", stageErr(stage, err)
 	}
 	text := strings.TrimSpace(res.text)
 	if text == "" {
-		return fmt.Errorf("writing: %w", llm.ErrEmptyResponse)
+		return domain.Revision{}, "", stageErr(stage, llm.ErrEmptyResponse)
 	}
-	truncated := res.finish == "length"
 
 	// Save. A cancellation that arrives after the stream ended must not lose
 	// the generated text, so the writes ignore the job context.
 	wctx := context.WithoutCancel(ctx)
-	rev, err := e.sink.CreateRevision(wctx, sceneID, domain.AuthorWriterAI, profile.Model, text, false)
+	rev, err := e.sink.CreateRevision(wctx, info.SceneID, g.author, g.profile.Model, text, false)
 	if err != nil {
-		return fmt.Errorf("save revision: %w", err)
+		return domain.Revision{}, "", fmt.Errorf("save revision: %w", err)
 	}
 	j.update(func(i *domain.JobInfo) {
 		i.RevisionID = rev.ID
-		i.Truncated = truncated
+		i.Partial = false
+		i.Truncated = res.finish == "length"
 	})
 
 	usage := domain.UsageRecord{
-		JobID: info.JobID, SceneID: sceneID, Role: domain.RoleWriter, Model: profile.Model,
-		TokensIn: report.PromptTokens, TokensOut: EstimateTokensFor(profile.Model, text), TTFTMs: res.ttft.Milliseconds(),
+		JobID: info.JobID, SceneID: info.SceneID, Role: domain.RoleWriter, Model: g.profile.Model,
+		TokensIn: g.promptTokens, TokensOut: EstimateTokensFor(g.profile.Model, text), TTFTMs: res.ttft.Milliseconds(),
 	}
 	if u := res.usage; u != nil {
 		usage.TokensIn, usage.TokensOut, usage.TokensCached = u.InputTokens, u.OutputTokens, u.CachedTokens
@@ -345,11 +475,41 @@ func (e *Engine) runWriter(ctx context.Context, j *job) error {
 			usage.TTFTMs = u.TTFT.Milliseconds()
 		}
 	}
-	if err := e.sink.RecordUsage(wctx, usage); err != nil {
-		// The revision is saved: losing the accounting must not fail the job.
-		slog.Warn("record llm usage failed", "job", info.JobID, "error", err)
+	e.recordUsage(wctx, info, usage)
+	return rev, text, nil
+}
+
+// recordUsage accounts an LLM call. The revision or report is already saved:
+// losing the accounting must not fail the job.
+func (e *Engine) recordUsage(ctx context.Context, info domain.JobInfo, u domain.UsageRecord) {
+	if err := e.sink.RecordUsage(ctx, u); err != nil {
+		slog.Warn("record llm usage failed", "job", info.JobID, "role", u.Role, "error", err)
 	}
-	return nil
+}
+
+// savePartial stores the text of an interrupted stream as a non-active
+// revision of the given author and marks the job Partial. Nothing is saved
+// when no text arrived. A scene deleted in the meantime is logged and
+// ignored. The write ignores the job context, like the normal save.
+func (e *Engine) savePartial(ctx context.Context, j *job, author domain.AuthorType, model, text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	info := j.snapshot()
+	rev, err := e.sink.CreateRevision(context.WithoutCancel(ctx), info.SceneID, author, model, text, false)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			slog.Info("partial draft dropped: scene no longer exists", "job", info.JobID, "scene", info.SceneID)
+		} else {
+			slog.Warn("save partial draft failed", "job", info.JobID, "error", err)
+		}
+		return
+	}
+	j.update(func(i *domain.JobInfo) {
+		i.RevisionID = rev.ID
+		i.Partial = true
+	})
 }
 
 type streamResult struct {
@@ -361,15 +521,16 @@ type streamResult struct {
 
 // stream consumes the provider stream, feeding the Batcher. The pending
 // batch is flushed whatever the outcome, before the caller reports it.
-func (e *Engine) stream(ctx context.Context, prov llm.Provider, req llm.Request, info domain.JobInfo) (streamResult, error) {
+// On failure the result still carries the text accumulated so far.
+func (e *Engine) stream(ctx context.Context, prov llm.Provider, req llm.Request, info domain.JobInfo) (res streamResult, _ error) {
 	var (
-		res      streamResult
 		sb       strings.Builder
 		terminal bool
 		gotFirst bool
 	)
 	batch := NewBatcher(e.clock, BatchInterval, e.lst, info.JobID, info.SceneID)
 	defer batch.Flush()
+	defer func() { res.text = sb.String() }()
 
 	started := e.clock.Now()
 	for ch, err := range prov.Stream(ctx, req) {
@@ -400,6 +561,5 @@ func (e *Engine) stream(ctx context.Context, prov llm.Provider, req llm.Request,
 	if err := ctx.Err(); err != nil && !terminal {
 		return res, err
 	}
-	res.text = sb.String()
 	return res, nil
 }

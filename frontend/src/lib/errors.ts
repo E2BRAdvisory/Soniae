@@ -25,6 +25,8 @@ export const ERROR_CODES = [
   "provider_bad_request",
   "provider_unavailable",
   "invalid_json",
+  "review_invalid_json",
+  "summary_invalid_json",
   "role_not_configured",
   "unsupported_kind",
   "keyring_unavailable",
@@ -92,6 +94,10 @@ const MESSAGES: Record<ErrorCode, string> = {
   provider_bad_request: "Il provider ha rifiutato la richiesta.",
   provider_unavailable: "Il provider non risponde.",
   invalid_json: "Il provider non ha restituito un JSON valido.",
+  review_invalid_json:
+    "Il Revisore non ha restituito un rapporto valido, nemmeno al secondo tentativo. Il testo del Writer è salvato: puoi accettarlo o riprovare la revisione.",
+  summary_invalid_json:
+    "Il Riassuntore non ha restituito un riassunto valido: la scena è approvata, ma il suo riassunto manca.",
   role_not_configured:
     "Il ruolo non ha un provider e un modello assegnati: configurali nella Model Matrix.",
   unsupported_kind: "Questo tipo di provider non è ancora supportato.",

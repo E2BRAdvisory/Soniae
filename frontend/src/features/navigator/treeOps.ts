@@ -58,6 +58,39 @@ export function displayWordCount(node: TreeNode): number {
   return (node.children ?? []).reduce((acc, c) => acc + displayWordCount(c), 0);
 }
 
+/** Words of the whole manuscript: the sum over the root nodes. */
+export function totalWordCount(tree: TreeNode[]): number {
+  return tree.reduce((acc, n) => acc + displayWordCount(n), 0);
+}
+
+/**
+ * Position of a scene for the headings of the editor: the chapter counted across the
+ * whole manuscript (acts do not restart it) and the scene inside its chapter, both
+ * from 1. Null when the id is not a scene of the tree.
+ */
+export function sceneNumber(
+  tree: TreeNode[],
+  sceneId: string,
+): { chapter: number; scene: number } | null {
+  let chapter = 0;
+  const walk = (nodes: TreeNode[]): { chapter: number; scene: number } | null => {
+    for (const n of nodes) {
+      if (n.type === NodeType.NodeChapter) {
+        chapter++;
+        const idx = (n.children ?? []).findIndex(
+          (c) => c.type === NodeType.NodeScene && c.id === sceneId,
+        );
+        if (idx >= 0) return { chapter, scene: idx + 1 };
+      } else if (n.type === NodeType.NodeAct) {
+        const found = walk(n.children ?? []);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  return walk(tree);
+}
+
 export interface MoveTarget {
   newParentId: string | null;
   index: number;

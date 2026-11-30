@@ -10,14 +10,16 @@ import {
   Typography,
 } from "@mui/material";
 import { usePipelineStore } from "../../stores/pipelineStore";
+import { useRevisionsStore } from "../../stores/revisionsStore";
 import { useSceneStore } from "../../stores/sceneStore";
-import { GenerateButton } from "../proposal/GenerateButton";
+import { useTreeStore } from "../../stores/treeStore";
+import { sceneNumber } from "../navigator/treeOps";
 import { ProposalPane } from "../proposal/ProposalPane";
 import { StartNotice } from "../proposal/StartNotice";
 import { ConflictDialog } from "./ConflictDialog";
 import { EditorErrorBoundary } from "./EditorErrorBoundary";
+import { BeatBar } from "./BeatBar";
 import { SaveStatus } from "./SaveStatus";
-import { StatsBar } from "./StatsBar";
 
 // Milkdown is heavy: its own chunk, fetched when the first scene opens.
 const MilkdownEditor = lazy(() => import("./MilkdownEditor"));
@@ -35,6 +37,7 @@ export function EditorPane() {
   const hasJob = usePipelineStore((s) => (sceneId ? sceneId in s.byScene : false));
   const saveVersion = useSceneStore((s) => s.saveVersion);
   const dismissNotice = useSceneStore((s) => s.dismissNotice);
+  const heading = useSceneHeading();
 
   const onChange = useCallback(
     (md: string, key: number) => useSceneStore.getState().setContent(md, key),
@@ -69,11 +72,11 @@ export function EditorPane() {
         sx={{ alignItems: "center", justifyContent: "space-between", px: 2, py: 1 }}
       >
         <Typography variant="subtitle1" component="h2" noWrap sx={{ minWidth: 0 }}>
+          {heading ? `${heading} · ` : ""}
           {node?.title ?? "Scena"}
         </Typography>
         <Stack direction="row" spacing={2} sx={{ alignItems: "center", flexShrink: 0 }}>
           <SaveStatus />
-          <GenerateButton />
           <Button
             size="small"
             variant="outlined"
@@ -85,6 +88,7 @@ export function EditorPane() {
         </Stack>
       </Stack>
       <Divider />
+      <BeatBar />
       <StartNotice sx={{ borderRadius: 0 }} />
 
       {/* Side by side when there is room, stacked otherwise (container query). */}
@@ -180,14 +184,24 @@ export function EditorPane() {
         )}
       </Box>
 
-      <Divider />
-      <Box sx={{ px: 2, py: 0.75 }}>
-        <StatsBar />
-      </Box>
       <ConflictDialog />
       <Notice notice={notice} onClose={dismissNotice} />
     </Stack>
   );
+}
+
+/** «Capitolo N — Scena M (Revisione vK)»: K is the version of the active revision. */
+function useSceneHeading(): string {
+  const sceneId = useSceneStore((s) => s.sceneId);
+  const activeId = useSceneStore((s) => s.node?.activeRevisionId ?? null);
+  const tree = useTreeStore((s) => s.tree);
+  const items = useRevisionsStore((s) => s.items);
+  const itemsScene = useRevisionsStore((s) => s.sceneId);
+  if (!sceneId) return "";
+  const number = sceneNumber(tree, sceneId);
+  if (!number) return "";
+  const active = itemsScene === sceneId && activeId ? items.find((r) => r.id === activeId) : null;
+  return `Capitolo ${number.chapter} — Scena ${number.scene}${active ? ` (Revisione v${active.versionNum})` : ""}`;
 }
 
 function Notice({

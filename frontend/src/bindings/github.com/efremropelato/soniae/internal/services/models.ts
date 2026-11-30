@@ -25,6 +25,28 @@ export interface AppFlushEvent {
 }
 
 /**
+ * ApproveSceneResult is the outcome of ApproveScene.
+ */
+export interface ApproveSceneResult {
+    /**
+     * Node is the approved scene.
+     */
+    "node": domain$0.Node;
+
+    /**
+     * Revision is the active human revision that froze the approved text.
+     */
+    "revision": domain$0.Revision;
+
+    /**
+     * SummaryJobID is the Summarizer job started in the background. It ends
+     * with soniae:pipeline:stage "completed" or soniae:pipeline:error; its
+     * JobInfo carries the extracted facts.
+     */
+    "summaryJobId": string;
+}
+
+/**
  * ConfigChangedEvent is the payload of soniae:config:changed (empty): the
  * providers, an API key or the role matrix changed. Windows reload them.
  */

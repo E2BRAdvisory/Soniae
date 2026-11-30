@@ -15,6 +15,7 @@ import { afterEach } from "vitest";
 import { AuthorType, BibleCategory, NodeType, SceneStatus } from "../../lib/backend";
 import {
   ProjectService,
+  StudioService,
   appError,
   bibleEntry,
   node,
@@ -291,9 +292,13 @@ describe("Inspector: title and status", () => {
         createdAt: "2026-11-28T10:00:00Z",
       },
     ]);
-    ProjectService.UpdateNode.mockResolvedValueOnce(
-      node({ id: "s1", status: SceneStatus.StatusApproved, activeRevisionId: "r1" }),
-    );
+    // «Approvata» goes through ApproveScene (ADR 0016), never through UpdateNode.
+    StudioService.ApproveScene.mockResolvedValueOnce({
+      node: node({ id: "s1", status: SceneStatus.StatusApproved, activeRevisionId: "r1" }),
+      revision: { id: "r1", sceneId: "s1", versionNum: 1, authorType: AuthorType.AuthorHuman },
+      summaryJobId: "sj1",
+    });
+    StudioService.GetJob.mockResolvedValue({ jobId: "sj1", sceneId: "s1", status: "running" });
     await u.click(await screen.findByRole("combobox", { name: "Stato" }));
     await u.click(await screen.findByRole("option", { name: "Approvata" }));
     await u.click(
@@ -308,14 +313,13 @@ describe("Inspector: title and status", () => {
       expect.objectContaining({ sceneId: "s1", contentMd: "testo nuovo" }),
     );
     expect(ProjectService.SaveDraft.mock.invocationCallOrder[0]).toBeLessThan(
-      ProjectService.UpdateNode.mock.invocationCallOrder[0],
+      StudioService.ApproveScene.mock.invocationCallOrder[0],
     );
-    expect(ProjectService.UpdateNode).toHaveBeenCalledWith({
-      id: "s1",
-      title: null,
-      beatPrompt: null,
-      status: "approved",
-    });
+    // The scene had no active revision yet: the caller saw none.
+    expect(StudioService.ApproveScene).toHaveBeenCalledWith("s1", "");
+    expect(ProjectService.UpdateNode).not.toHaveBeenCalledWith(
+      expect.objectContaining({ status: "approved" }),
+    );
     expect(await screen.findByRole("combobox", { name: "Stato" })).toHaveTextContent("Approvata");
     // The revision list was reloaded and shows the new version as active.
     expect(ProjectService.ListRevisions).toHaveBeenCalledWith("s1");

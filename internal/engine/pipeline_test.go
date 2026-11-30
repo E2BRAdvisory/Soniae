@@ -47,6 +47,9 @@ type fakeSource struct {
 	// onLoad runs on every load, before the context is returned.
 	onLoad func(n int)
 	block  bool // wait for ctx cancellation, like a stuck database
+
+	chapterScenes []domain.SceneSummary
+	chapterErr    error
 }
 
 func (f *fakeSource) LoadSceneContext(ctx context.Context, _ string) (domain.SceneContext, error) {
@@ -60,6 +63,11 @@ func (f *fakeSource) LoadSceneContext(ctx context.Context, _ string) (domain.Sce
 		return domain.SceneContext{}, ctx.Err()
 	}
 	return f.sc, f.err
+}
+
+func (f *fakeSource) ChapterSceneSummaries(context.Context, string) ([]domain.SceneSummary, error) {
+	f.log.add("chapter-summaries")
+	return f.chapterScenes, f.chapterErr
 }
 
 type createdRev struct {
@@ -83,6 +91,83 @@ type fakeSink struct {
 	usage     []domain.UsageRecord
 	createErr error
 	usageErr  error
+
+	reviews      []savedReview
+	transitions  []domain.SceneStatus
+	approveErr   error
+	approved     []string
+	sceneSummary []string
+	chapterSum   []string
+	notApproved  bool // SaveSceneSummary reports false
+	staleChapter bool // SaveChapterSummary reports false
+	chapterUsed  [][]domain.SceneSummary
+	sceneRevs    []string
+	saveReviewEr error
+	approveText  string
+}
+
+type savedReview struct {
+	revisionID, jobID string
+	report            domain.ReviewReport
+}
+
+func (f *fakeSink) SaveReview(_ context.Context, revisionID, jobID string, r domain.ReviewReport) (domain.RevisionReview, error) {
+	f.log.add("save-review")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.saveReviewEr != nil {
+		return domain.RevisionReview{}, f.saveReviewEr
+	}
+	f.reviews = append(f.reviews, savedReview{revisionID, jobID, r})
+	return domain.RevisionReview{ID: "rv-1", RevisionID: revisionID, JobID: jobID, Score: r.Score, Report: r}, nil
+}
+
+func (f *fakeSink) TransitionScene(_ context.Context, _ string, to domain.SceneStatus) error {
+	f.log.add("status:" + string(to))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.transitions = append(f.transitions, to)
+	return nil
+}
+
+func (f *fakeSink) ApproveScene(_ context.Context, sceneID, revisionID string) (domain.Node, domain.Revision, error) {
+	f.log.add("approve")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.approveErr != nil {
+		return domain.Node{}, domain.Revision{}, f.approveErr
+	}
+	f.approved = append(f.approved, sceneID+"/"+revisionID)
+	text := f.approveText
+	if text == "" {
+		text = "Testo approvato."
+	}
+	return domain.Node{ID: sceneID, Status: domain.StatusApproved},
+		domain.Revision{ID: "human-rev", SceneID: sceneID, AuthorType: domain.AuthorHuman, ContentMD: text}, nil
+}
+
+func (f *fakeSink) SaveSceneSummary(_ context.Context, sceneID, revisionID, summary string) (bool, error) {
+	f.log.add("save-scene-summary")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.notApproved {
+		return false, nil
+	}
+	f.sceneSummary = append(f.sceneSummary, sceneID+"="+summary)
+	f.sceneRevs = append(f.sceneRevs, revisionID)
+	return true, nil
+}
+
+func (f *fakeSink) SaveChapterSummary(_ context.Context, chapterID, summary string, used []domain.SceneSummary) (bool, error) {
+	f.log.add("save-chapter-summary")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.chapterUsed = append(f.chapterUsed, used)
+	if f.staleChapter {
+		return false, nil
+	}
+	f.chapterSum = append(f.chapterSum, chapterID+"="+summary)
+	return true, nil
 }
 
 func (f *fakeSink) SnapshotScene(context.Context, string) (domain.Revision, error) {
@@ -124,8 +209,11 @@ type fakeResolver struct {
 	prov    llm.Provider
 	profile domain.RoleProfile
 	err     error
-	mu      sync.Mutex
-	roles   []domain.Role
+	// Optional per-role profiles and errors (Reviewer, Summarizer).
+	reviewer, summarizer       *domain.RoleProfile
+	reviewerErr, summarizerErr error
+	mu                         sync.Mutex
+	roles                      []domain.Role
 }
 
 func (f *fakeResolver) Resolve(r domain.Role) (llm.Provider, domain.RoleProfile, error) {
@@ -133,6 +221,18 @@ func (f *fakeResolver) Resolve(r domain.Role) (llm.Provider, domain.RoleProfile,
 	f.mu.Lock()
 	f.roles = append(f.roles, r)
 	f.mu.Unlock()
+	switch {
+	case r == domain.RoleReviewer && (f.reviewerErr != nil || f.reviewer != nil):
+		if f.reviewerErr != nil {
+			return nil, domain.RoleProfile{}, f.reviewerErr
+		}
+		return f.prov, *f.reviewer, nil
+	case r == domain.RoleSummarizer && (f.summarizerErr != nil || f.summarizer != nil):
+		if f.summarizerErr != nil {
+			return nil, domain.RoleProfile{}, f.summarizerErr
+		}
+		return f.prov, *f.summarizer, nil
+	}
 	return f.prov, f.profile, f.err
 }
 
@@ -153,9 +253,16 @@ type fakeProvider struct {
 	// afterLast runs after the last chunk was accepted by the consumer.
 	afterLast func()
 
-	mu    sync.Mutex
-	calls int
-	reqs  []llm.Request
+	// jsons scripts the successive GenerateJSON calls (Reviewer, Summarizer).
+	jsons []jsonStep
+	// streams, when set, scripts the successive Stream calls (refine passes)
+	// instead of steps.
+	streams [][]step
+
+	mu       sync.Mutex
+	calls    int
+	reqs     []llm.Request
+	jsonReqs []llm.Request
 }
 
 func (p *fakeProvider) Stream(ctx context.Context, req llm.Request) iter.Seq2[llm.Chunk, error] {
@@ -164,11 +271,15 @@ func (p *fakeProvider) Stream(ctx context.Context, req llm.Request) iter.Seq2[ll
 		p.mu.Lock()
 		p.calls++
 		p.reqs = append(p.reqs, req)
+		steps := p.steps
+		if n := p.calls - 1; n < len(p.streams) {
+			steps = p.streams[n]
+		}
 		p.mu.Unlock()
 		if p.started != nil {
 			p.once.Do(func() { close(p.started) })
 		}
-		for _, s := range p.steps {
+		for _, s := range steps {
 			if s.wait != nil {
 				select {
 				case <-s.wait:
@@ -192,8 +303,38 @@ func (p *fakeProvider) Stream(ctx context.Context, req llm.Request) iter.Seq2[ll
 }
 
 func (p *fakeProvider) Models(context.Context) ([]domain.ModelInfo, error) { return nil, nil }
-func (p *fakeProvider) GenerateJSON(context.Context, llm.Request, llm.JSONSchema) (json.RawMessage, llm.Usage, error) {
-	return nil, llm.Usage{}, errors.New("not used")
+func (p *fakeProvider) GenerateJSON(ctx context.Context, req llm.Request, schema llm.JSONSchema) (json.RawMessage, llm.Usage, error) {
+	p.log.add("json:" + schema.Name)
+	p.mu.Lock()
+	p.jsonReqs = append(p.jsonReqs, req)
+	i := len(p.jsonReqs) - 1
+	p.mu.Unlock()
+	if p.started != nil {
+		p.once.Do(func() { close(p.started) })
+	}
+	if i >= len(p.jsons) {
+		return nil, llm.Usage{}, errors.New("unexpected GenerateJSON call")
+	}
+	j := p.jsons[i]
+	if j.wait != nil {
+		select {
+		case <-j.wait:
+		case <-ctx.Done():
+			return nil, llm.Usage{}, ctx.Err()
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, llm.Usage{}, err
+	}
+	return j.raw, j.usage, j.err
+}
+
+// jsonStep is one scripted answer of GenerateJSON.
+type jsonStep struct {
+	raw   json.RawMessage
+	usage llm.Usage
+	err   error
+	wait  chan struct{}
 }
 
 func (p *fakeProvider) Ping(context.Context, string) (domain.ConnectionTest, error) {
@@ -210,11 +351,12 @@ func (p *fakeProvider) callCount() int {
 type listenerRec struct {
 	log *callLog
 
-	mu     sync.Mutex
-	stages []Stage
-	iters  []int
-	errs   []error
-	chunks []chunkEvt
+	mu      sync.Mutex
+	stages  []Stage
+	iters   []int
+	errs    []error
+	chunks  []chunkEvt
+	reports []reportEvt
 }
 
 func (l *listenerRec) Stage(_, _ string, s Stage, it int) {
@@ -230,6 +372,18 @@ func (l *listenerRec) Chunk(_, _, d, r string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.chunks = append(l.chunks, chunkEvt{d, r})
+}
+
+func (l *listenerRec) Report(_, _, revisionID string, r domain.ReviewReport) {
+	l.log.add("report")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.reports = append(l.reports, reportEvt{revisionID, r})
+}
+
+type reportEvt struct {
+	revisionID string
+	report     domain.ReviewReport
 }
 
 func (l *listenerRec) Error(_, _ string, err error) {
@@ -526,8 +680,13 @@ func TestWriterProviderErrorMidStream(t *testing.T) {
 	if len(errs) != 1 || !errors.Is(errs[0], llm.ErrUnavailable) {
 		t.Fatalf("errs %v", errs)
 	}
-	if slices.Contains(stages, StageCompleted) || len(r.sink.revisions) != 0 {
-		t.Fatalf("stages %v revisions %v", stages, r.sink.revisions)
+	if slices.Contains(stages, StageCompleted) {
+		t.Fatalf("stages %v", stages)
+	}
+	// The text received before the failure is kept as a non-active partial.
+	if len(r.sink.revisions) != 1 || r.sink.revisions[0].active || r.sink.revisions[0].content != "Meta frase" ||
+		!info.Partial || info.RevisionID != "rev-1" {
+		t.Fatalf("revisions %+v info %+v", r.sink.revisions, info)
 	}
 	// The text received before the failure is still flushed to the UI.
 	if len(chunks) == 0 || chunks[0].delta != "Meta frase " {
@@ -605,10 +764,9 @@ func TestWriterUsageFailureDoesNotFailTheJob(t *testing.T) {
 
 func TestStartValidation(t *testing.T) {
 	r := newRig(t, textChunks("x"))
-	for _, m := range []domain.PipelineMode{domain.ModeWriterReview, domain.ModeAutoRefine} {
-		if _, err := r.eng.Start("s2", m); !errors.Is(err, domain.ErrModeNotAvailable) {
-			t.Errorf("%s: %v", m, err)
-		}
+	// The summarize mode only exists as the job ApproveScene starts.
+	if _, err := r.eng.Start("s2", domain.ModeSummarize); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Errorf("summarize: %v", err)
 	}
 	if _, err := r.eng.Start("s2", "bogus"); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Errorf("bogus: %v", err)
@@ -694,7 +852,7 @@ func assertCanceled(t *testing.T, r *rig, info domain.JobInfo) {
 	}
 }
 
-func TestCancelDuringStreamDiscardsPartialText(t *testing.T) {
+func TestCancelDuringStreamSavesPartialRevision(t *testing.T) {
 	never := make(chan struct{})
 	steps := append(textChunks("Testo parziale "), step{wait: never, chunk: llm.Chunk{Delta: "mai"}})
 	r := newRig(t, steps)
@@ -708,12 +866,60 @@ func TestCancelDuringStreamDiscardsPartialText(t *testing.T) {
 	}
 	info := r.finish(t, id)
 	r.eng.Wait()
-	assertCanceled(t, r, info)
+	stages, errs, _ := r.lst.snapshot()
+	if info.Status != domain.JobCanceled || info.ErrorCode != "" || len(errs) != 1 || !errors.Is(errs[0], context.Canceled) ||
+		slices.Contains(stages, StageCompleted) {
+		t.Fatalf("info %+v stages %v errs %v", info, stages, errs)
+	}
+	if len(r.sink.revisions) != 1 || len(r.sink.usage) != 0 {
+		t.Fatalf("revisions %+v usage %v", r.sink.revisions, r.sink.usage)
+	}
+	rev := r.sink.revisions[0]
+	if rev.active || rev.author != domain.AuthorWriterAI || rev.model != "model-w" || rev.content != "Testo parziale" || rev.ctxErr != nil {
+		t.Fatalf("revision %+v", rev)
+	}
+	if !info.Partial || info.RevisionID != "rev-1" {
+		t.Fatalf("info %+v", info)
+	}
 	if info.SnapshotRevisionID != "snap-1" {
 		t.Fatal("the human snapshot was taken before the stream")
 	}
 	if r.log.index("chunk") > r.log.index("error") {
 		t.Fatal("flush must precede the error")
+	}
+}
+
+func TestCancelBeforeTheFirstDeltaSavesNothing(t *testing.T) {
+	never := make(chan struct{})
+	r := newRig(t, []step{{wait: never, chunk: llm.Chunk{Delta: "mai"}}})
+	id := r.start(t, "s2")
+	waitClosed(t, r.prov.started)
+	if err := r.eng.Cancel(id); err != nil {
+		t.Fatal(err)
+	}
+	info := r.finish(t, id)
+	r.eng.Wait()
+	assertCanceled(t, r, info)
+	if info.Partial || info.RevisionID != "" {
+		t.Fatalf("info %+v", info)
+	}
+}
+
+func TestPartialDraftOfADeletedSceneIsIgnored(t *testing.T) {
+	never := make(chan struct{})
+	steps := append(textChunks("Testo "), step{wait: never, chunk: llm.Chunk{Delta: "mai"}})
+	r := newRig(t, steps)
+	r.sink.createErr = domain.ErrNotFound
+	id := r.start(t, "s2")
+	waitClosed(t, r.prov.started)
+	for r.log.index("chunk") < 0 {
+		time.Sleep(time.Millisecond)
+	}
+	_ = r.eng.Cancel(id)
+	info := r.finish(t, id)
+	r.eng.Wait()
+	if info.Status != domain.JobCanceled || info.Partial || info.RevisionID != "" {
+		t.Fatalf("info %+v", info)
 	}
 }
 
@@ -751,7 +957,10 @@ func TestCancelWhenDriverStopsQuietlyIsACancel(t *testing.T) {
 	_ = r.eng.Cancel(id)
 	info := r.finish(t, id)
 	r.eng.Wait()
-	assertCanceled(t, r, info)
+	stages, errs, _ := r.lst.snapshot()
+	if info.Status != domain.JobCanceled || len(errs) != 1 || !errors.Is(errs[0], context.Canceled) || slices.Contains(stages, StageCompleted) {
+		t.Fatalf("info %+v stages %v errs %v", info, stages, errs)
+	}
 }
 
 type quietProvider struct {
@@ -879,6 +1088,10 @@ type panicSource struct{}
 
 func (panicSource) LoadSceneContext(context.Context, string) (domain.SceneContext, error) {
 	panic("kaboom")
+}
+
+func (panicSource) ChapterSceneSummaries(context.Context, string) ([]domain.SceneSummary, error) {
+	return nil, nil
 }
 
 func TestPanicBecomesAFailedJob(t *testing.T) {

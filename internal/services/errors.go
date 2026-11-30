@@ -50,6 +50,11 @@ const (
 	CodeStaleBase        ErrorCode = "stale_base"
 	CodeEmptyResponse    ErrorCode = "empty_response"
 	CodeShuttingDown     ErrorCode = "shutting_down"
+
+	// Reviewer and Summarizer errors (M5): the model answered, but not with
+	// the structured output the schema requires, even after one retry.
+	CodeReviewInvalidJSON  ErrorCode = "review_invalid_json"
+	CodeSummaryInvalidJSON ErrorCode = "summary_invalid_json"
 )
 
 // AppError is the error type returned by the binding methods.
@@ -109,6 +114,10 @@ func toAppError(err error) error {
 		code = CodeProviderBadRequest
 	case errors.Is(err, llm.ErrUnavailable):
 		code = CodeProviderUnavailable
+	case errors.Is(err, engine.ErrReviewInvalidJSON):
+		code = CodeReviewInvalidJSON
+	case errors.Is(err, engine.ErrSummaryInvalidJSON):
+		code = CodeSummaryInvalidJSON
 	case errors.Is(err, llm.ErrInvalidJSON):
 		code = CodeInvalidJSON
 	case errors.Is(err, llm.ErrReasoningExhausted):
@@ -163,6 +172,10 @@ func toAppError(err error) error {
 		msg = "the active revision changed: review the diff again"
 	case CodeEmptyResponse:
 		msg = "the model returned an empty response"
+	case CodeReviewInvalidJSON:
+		msg = "the Reviewer did not return a valid report, even after a retry: try a more capable model or a lower temperature"
+	case CodeSummaryInvalidJSON:
+		msg = "the Summarizer did not return a valid summary, even after a retry: try a more capable model"
 	case CodeShuttingDown:
 		msg = "the application is shutting down"
 	case CodeAuth, CodeRateLimited, CodeContextLength, CodeProviderBadRequest, CodeProviderUnavailable,

@@ -9,7 +9,7 @@ vi.mock("../lib/events", async (orig) => ({
   onEvent: (await import("../test/backend")).onEvent,
 }));
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BibleCategory } from "../lib/backend";
 import { EVENTS } from "../lib/events";
@@ -94,7 +94,7 @@ beforeEach(() => {
 
 async function openStudioWithScene() {
   render(<App />);
-  await screen.findByRole("heading", { name: "Aperto", level: 1 });
+  await screen.findByRole("heading", { name: "Progetto: aperto.soniae", level: 1 });
   ProjectService.GetScene.mockResolvedValueOnce(scene("s1", "Ciao"));
   await act(async () => {
     await useSceneStore.getState().openScene("s1");
@@ -105,7 +105,7 @@ async function openStudioWithScene() {
 describe("view switcher", () => {
   it("offers Manoscritto, Story Bible and Progetto as tabs", async () => {
     render(<App />);
-    await screen.findByRole("heading", { name: "Aperto", level: 1 });
+    await screen.findByRole("heading", { name: "Progetto: aperto.soniae", level: 1 });
     const tabs = screen.getAllByRole("tab");
     expect(tabs.map((t) => t.textContent)).toEqual(["Manoscritto", "Story Bible", "Progetto"]);
     expect(screen.getByRole("tab", { name: "Manoscritto" })).toHaveAttribute(
@@ -118,7 +118,7 @@ describe("view switcher", () => {
   it("opens the Story Bible and the Project views; Navigator and Inspector hide outside the manuscript", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("heading", { name: "Aperto", level: 1 });
+    await screen.findByRole("heading", { name: "Progetto: aperto.soniae", level: 1 });
 
     await user.click(screen.getByRole("tab", { name: "Story Bible" }));
     expect(await screen.findByRole("region", { name: "Personaggi" })).toBeInTheDocument();
@@ -139,7 +139,7 @@ describe("view switcher", () => {
   it("works from the keyboard", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("heading", { name: "Aperto", level: 1 });
+    await screen.findByRole("heading", { name: "Progetto: aperto.soniae", level: 1 });
     screen.getByRole("tab", { name: "Manoscritto" }).focus();
     await user.keyboard("{ArrowRight}{Enter}");
     expect(
@@ -203,12 +203,17 @@ describe("view switcher", () => {
   it("an Inspector tag leads to its entry in the Story Bible view", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("heading", { name: "Aperto", level: 1 });
+    await screen.findByRole("heading", { name: "Progetto: aperto.soniae", level: 1 });
     ProjectService.GetScene.mockResolvedValueOnce({ ...scene("s1", "Ciao"), bibleIds: ["c1"] });
     await act(async () => {
       await useSceneStore.getState().openScene("s1");
     });
-    await user.click(await screen.findByText("Anna"));
+    // The beat bar shows the same tag as a chip: this test goes through the Inspector.
+    await user.click(
+      await within(await screen.findByRole("complementary", { name: "Inspector" })).findByText(
+        "Anna",
+      ),
+    );
     expect(await screen.findByRole("form", { name: "Scheda «Anna»" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Story Bible" })).toHaveAttribute(
       "aria-selected",
@@ -221,9 +226,9 @@ describe("project change", () => {
   it("drops Story Bible, project and scene state and reloads the new project", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("heading", { name: "Aperto", level: 1 });
+    await screen.findByRole("heading", { name: "Progetto: aperto.soniae", level: 1 });
     emit(EVENTS.projectChanged, { open: true, path: "/p/uno.soniae", title: "Uno" });
-    await screen.findByRole("heading", { name: "Uno", level: 1 });
+    await screen.findByRole("heading", { name: "Progetto: uno.soniae", level: 1 });
     await user.click(screen.getByRole("tab", { name: "Story Bible" }));
     await user.click(await screen.findByText("Anna"));
     expect(useBibleStore.getState().target).toEqual({ id: "c1" });
@@ -237,7 +242,7 @@ describe("project change", () => {
     ProjectService.GetProjectMeta.mockResolvedValue({ id: "q", title: "Due", pov: "", tense: "" });
     emit(EVENTS.projectChanged, { open: true, path: "/p/due.soniae", title: "Due" });
 
-    await screen.findByRole("heading", { name: "Due", level: 1 });
+    await screen.findByRole("heading", { name: "Progetto: due.soniae", level: 1 });
     expect(useUiStore.getState().view).toBe("manuscript");
     expect(useBibleStore.getState().target).toBeNull();
     await waitFor(() =>

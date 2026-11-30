@@ -67,10 +67,11 @@ type AcceptMergeResult struct {
 // cancelWait bounds how long DeleteNode waits for the canceled jobs to end.
 const cancelWait = 2 * time.Second
 
-// StudioService runs the scene pipeline (M3: Writer mode) on the open
-// project. It keeps one engine.Engine per open project, created and torn down
-// by the lifecycle hooks ProjectService calls (see projectObserver). Jobs run
-// in cancellable goroutines (TR-04) and report through soniae:* events.
+// StudioService runs the scene pipeline (Writer, Reviewer, Auto-Refine) and
+// the Summarizer on the open project. It keeps one engine.Engine per open
+// project, created and torn down by the lifecycle hooks ProjectService calls
+// (see projectObserver). Jobs run in cancellable goroutines (TR-04) and report
+// through soniae:* events.
 type StudioService struct {
 	project *ProjectService
 	res     engine.Resolver
@@ -184,15 +185,18 @@ func withEngine[T any](s *StudioService, fn func(e *engine.Engine) (T, error)) (
 }
 
 // RunScenePipeline starts the pipeline of a scene and returns its job ID at
-// once. Progress arrives as soniae:* events. Only domain.ModeWriter is
-// available in M3 (mode_not_available otherwise); a scene runs one job at a
-// time (scene_busy).
+// once. Progress arrives as soniae:* events. mode is writer (Writer only),
+// writer_review (Writer then Reviewer) or auto_refine (the Writer is called
+// again with the Reviewer directives while the score is under the project
+// threshold, at most RefineMaxLoops times); a scene runs one job at a time
+// (scene_busy). Every output is a new non-active revision.
 func (s *StudioService) RunScenePipeline(_ context.Context, sceneID string, mode domain.PipelineMode) (string, error) {
 	return withEngine(s, func(e *engine.Engine) (string, error) { return e.Start(sceneID, mode) })
 }
 
 // CancelJob asks a running job to stop. The job ends with a
-// soniae:pipeline:error event with code "canceled" and no revision is saved.
+// soniae:pipeline:error event with code "canceled"; text already streamed is
+// kept as a non-active partial revision (ADR 0015).
 // A job that already ended is a no-op; an unknown one is not_found.
 func (s *StudioService) CancelJob(_ context.Context, jobID string) error {
 	_, err := withEngine(s, func(e *engine.Engine) (struct{}, error) { return struct{}{}, e.Cancel(jobID) })
@@ -227,6 +231,40 @@ func (s *StudioService) AcceptMerge(ctx context.Context, sceneID, baseRevisionID
 	})
 }
 
+// ApproveSceneResult is the outcome of ApproveScene.
+type ApproveSceneResult struct {
+	// Node is the approved scene.
+	Node domain.Node `json:"node"`
+	// Revision is the active human revision that froze the approved text.
+	Revision domain.Revision `json:"revision"`
+	// SummaryJobID is the Summarizer job started in the background. It ends
+	// with soniae:pipeline:stage "completed" or soniae:pipeline:error; its
+	// JobInfo carries the extracted facts.
+	SummaryJobID string `json:"summaryJobId"`
+}
+
+// ApproveScene approves a scene (ADR 0016): the status becomes approved, the
+// text is frozen as a human revision (ADR 0004) and a Summarizer job starts
+// in the background to write the scene summary and rebuild the chapter one
+// (ADR 0008). revisionID is the active revision the caller saw (stale_base
+// if it changed; empty when the scene has none). The approval does not depend
+// on the Summarizer: if the job fails the scene stays approved and its
+// summary is missing. A scene with a running job is scene_busy.
+func (s *StudioService) ApproveScene(ctx context.Context, sceneID, revisionID string) (ApproveSceneResult, error) {
+	return withEngine(s, func(e *engine.Engine) (ApproveSceneResult, error) {
+		r, err := e.Approve(ctx, sceneID, revisionID)
+		return ApproveSceneResult{Node: r.Node, Revision: r.Revision, SummaryJobID: r.JobID}, err
+	})
+}
+
+// ListRevisionReviews returns the stored Reviewer reports of every revision
+// of a scene, newest first.
+func (s *StudioService) ListRevisionReviews(ctx context.Context, sceneID string) ([]domain.RevisionReview, error) {
+	return withStore(s.project, func(st *store.Store) ([]domain.RevisionReview, error) {
+		return st.ListRevisionReviews(ctx, sceneID)
+	})
+}
+
 // ServiceShutdown refuses new jobs, cancels the running ones and waits for
 // them, then flushes the pending events.
 func (s *StudioService) ServiceShutdown() error {
@@ -249,6 +287,12 @@ func (l studioListener) Stage(jobID, sceneID string, stage engine.Stage, iterati
 func (l studioListener) Chunk(jobID, sceneID, delta, reasoningDelta string) {
 	l.q.push(EventWriterChunk, WriterChunkEvent{
 		JobID: jobID, SceneID: sceneID, Delta: delta, ReasoningDelta: reasoningDelta,
+	})
+}
+
+func (l studioListener) Report(jobID, sceneID, revisionID string, report domain.ReviewReport) {
+	l.q.push(EventReviewerReport, ReviewerReportEvent{
+		JobID: jobID, SceneID: sceneID, RevisionID: revisionID, Report: report,
 	})
 }
 

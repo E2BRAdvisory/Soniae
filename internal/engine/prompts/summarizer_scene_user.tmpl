@@ -1,0 +1,7 @@
+{{- if .ChapterTitle}}Capitolo: {{.ChapterTitle}}
+{{end}}
+<scena{{if .SceneTitle}} titolo="{{attr .SceneTitle}}"{{end}}>
+{{esc .Text}}
+</scena>
+
+Produci ora il riassunto e i fatti in JSON.

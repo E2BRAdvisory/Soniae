@@ -35,3 +35,35 @@ describe("stageLabel", () => {
     expect(stageLabel({ status: "starting", stage: "" })).toBe("Avvio della generazione");
   });
 });
+
+describe("stageLabel with the Reviewer", () => {
+  const running = { status: "running" as const };
+
+  it("shows the review of Write + Review, with the number after the first", () => {
+    expect(stageLabel({ ...running, stage: "reviewing", iteration: 0 })).toBe("Revisione");
+    expect(stageLabel({ ...running, stage: "reviewing", iteration: 1 })).toBe("Revisione 2");
+  });
+
+  it("shows «Revisione n/total» in Auto-Refine when the cap is known", () => {
+    expect(stageLabel({ ...running, stage: "reviewing", iteration: 0, maxLoops: 2 })).toBe(
+      "Revisione 1/3",
+    );
+    expect(stageLabel({ ...running, stage: "reviewing", iteration: 2, maxLoops: 2 })).toBe(
+      "Revisione 3/3",
+    );
+  });
+
+  it("shows the refine pass as «Riscrittura n»", () => {
+    expect(stageLabel({ ...running, stage: "refining", iteration: 2 })).toBe("Riscrittura 2");
+    expect(stageLabel({ ...running, stage: "refining", iteration: 1, maxLoops: 3 })).toBe(
+      "Riscrittura 1/3",
+    );
+  });
+
+  it("leaves the final states alone", () => {
+    expect(stageLabel({ status: "completed", stage: "reviewing", iteration: 1 })).toBe(
+      "Completato",
+    );
+    expect(stageLabel({ status: "failed", stage: "reviewing" })).toBe("Non riuscito");
+  });
+});

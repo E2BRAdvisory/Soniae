@@ -7,10 +7,17 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Box } from "@mui/material";
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
-import { editorViewOptionsCtx } from "@milkdown/kit/core";
+import { editorViewCtx, editorViewOptionsCtx } from "@milkdown/kit/core";
+import { $prose } from "@milkdown/kit/utils";
 import "@milkdown/crepe/theme/common/style.css";
+import { useReviewerStore, type HighlightRequest } from "../../stores/reviewerStore";
 import { registerEditorSource } from "../../stores/sceneStore";
 import { editorSx } from "./editorTheme";
+import {
+  applyQuoteHighlight,
+  clearQuoteHighlight,
+  createQuoteHighlightPlugin,
+} from "./quoteHighlight";
 
 interface Props {
   /** Markdown the editor starts from. Changing it does nothing: remount with a new key. */
@@ -47,6 +54,7 @@ export default function MilkdownEditor({
     let disposed = false;
     let created = false;
     let unregister: (() => void) | null = null;
+    let unsubscribeHighlight: (() => void) | null = null;
 
     const crepe = new Crepe({
       root: host,
@@ -105,6 +113,13 @@ export default function MilkdownEditor({
       }));
     });
 
+    // Quotes of the Reviewer: a decoration (the text is never touched), cleared by the plugin
+    // itself as soon as the document changes.
+    const highlightPlugin = createQuoteHighlightPlugin({
+      onCleared: () => useReviewerStore.getState().clearHighlight(),
+    });
+    crepe.editor.use($prose(() => highlightPlugin));
+
     crepe
       .create()
       .then(() => {
@@ -120,6 +135,26 @@ export default function MilkdownEditor({
         // Registered after creation so loading the text never counts as an edit.
         crepe.on((l) => l.markdownUpdated((_ctx, md) => callbacks.current.onChange(md, editorKey)));
         unregister = registerEditorSource(editorKey, () => crepe.getMarkdown());
+        // A request left over from the previous text does not apply to this one.
+        useReviewerStore.getState().clearHighlight();
+        const run = (req: HighlightRequest | null) => {
+          try {
+            crepe.editor.action((ctx) => {
+              const view = ctx.get(editorViewCtx);
+              if (!req) clearQuoteHighlight(view);
+              else {
+                useReviewerStore
+                  .getState()
+                  .setHighlightMatches(applyQuoteHighlight(view, req.quotes));
+              }
+            });
+          } catch {
+            // The editor is being destroyed: nothing to highlight.
+          }
+        };
+        unsubscribeHighlight = useReviewerStore.subscribe((s, prev) => {
+          if (s.highlight !== prev.highlight) run(s.highlight);
+        });
       })
       .catch((err: unknown) => {
         if (!disposed) setFailure(err instanceof Error ? err.message : String(err));
@@ -128,6 +163,7 @@ export default function MilkdownEditor({
     return () => {
       disposed = true;
       unregister?.();
+      unsubscribeHighlight?.();
       crepeRef.current = null;
       // If creation is still running, the then() above destroys the editor.
       if (created) void crepe.destroy().catch(() => undefined);

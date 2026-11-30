@@ -28,3 +28,13 @@ describe("messageForCode", () => {
     for (const code of ERROR_CODES) expect(messageForCode(code).length).toBeGreaterThan(10);
   });
 });
+
+describe("M5 codes", () => {
+  it("knows review_invalid_json and summary_invalid_json, with their own message", () => {
+    for (const code of ["review_invalid_json", "summary_invalid_json"] as const) {
+      expect(errorCode({ cause: { code, message: "x" } })).toBe(code);
+    }
+    expect(messageForCode("review_invalid_json")).toMatch(/Revisore/);
+    expect(messageForCode("summary_invalid_json")).toMatch(/riassunto/);
+  });
+});

@@ -1,0 +1,7 @@
+## Riassunti delle scene del capitolo{{if .ChapterTitle}} «{{attr .ChapterTitle}}»{{end}}, in ordine
+{{range .Scenes}}
+<riassunto scena="{{attr .Title}}">
+{{esc .Summary}}
+</riassunto>
+{{end}}
+Produci ora il riassunto del capitolo e i fatti in JSON.

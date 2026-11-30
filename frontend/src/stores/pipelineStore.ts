@@ -14,9 +14,11 @@
  *    per batch; the editor of the author does not subscribe to this text;
  *  - the draft of the open scene is locked (read-only editor, autosave
  *    suspended) while the job runs and while its proposal awaits a decision;
- *  - the partial text of a failed or canceled job is discarded by the backend,
- *    so it is not shown either; at completion the text of the saved revision
- *    (GetRevision) replaces the accumulated one;
+ *  - the partial text of a canceled (or mid-stream failed) job is saved by the backend
+ *    as an inactive revision and flagged JobInfo.partial (ADR 0015): the entry becomes
+ *    a proposal with `partial` set (GetRevision), accepted or discarded like a complete
+ *    one. The streamed text is dropped when the job ends: only the saved revision counts.
+ *    At completion the text of the saved revision (GetRevision) replaces the accumulated one;
  *  - «Genera» locks the editor in the very click (before the flush), after reading
  *    what the editor holds (Milkdown reports with a debounce): characters typed
  *    right after the click can neither be lost nor erased by the accepted text;
@@ -42,10 +44,13 @@ import {
   onEvent,
   type PipelineErrorEvent,
   type PipelineStageEvent,
+  type ReviewerReportEvent,
   type WriterChunkEvent,
 } from "../lib/events";
 import { splitSingleNewlines } from "../lib/paragraphs";
+import { useReviewerStore } from "./reviewerStore";
 import { useSceneStore } from "./sceneStore";
+import { useTreeStore } from "./treeStore";
 
 /** UI state of a job (`idle` is the absence of an entry). */
 export type JobUiStatus = "idle" | "starting" | "running" | "completed" | "failed" | "canceled";
@@ -53,6 +58,8 @@ export type JobUiStatus = "idle" | "starting" | "running" | "completed" | "faile
 export const STAGES = {
   assembling: "assembling",
   writing: "writing",
+  reviewing: "reviewing",
+  refining: "refining",
   completed: "completed",
 } as const;
 
@@ -64,6 +71,12 @@ export interface JobError {
 
 export interface SceneJob {
   jobId: string | null;
+  /** What the job runs: Writer only, Write + Review or Auto-Refine. */
+  mode: PipelineMode;
+  /** Auto-Refine iteration reached (0 = first draft), from the stage events. */
+  iteration: number;
+  /** Refine cap of the project (Auto-Refine only), for the «Revisione 1/3» label. */
+  maxLoops: number | null;
   status: Exclude<JobUiStatus, "idle">;
   stage: string;
   /** Text of the proposal: streamed while running, authoritative (GetRevision) once completed. */
@@ -79,6 +92,8 @@ export interface SceneJob {
   revisionId: string;
   model: string;
   truncated: boolean;
+  /** The proposal is the partial text of a canceled or failed job (ADR 0015). */
+  partial: boolean;
   /** Stop was clicked: waiting for the backend to confirm. */
   stopping: boolean;
   cancelRequested: boolean;
@@ -94,6 +109,9 @@ export interface SceneJob {
 function makeJob(over: Partial<SceneJob> = {}): SceneJob {
   return {
     jobId: null,
+    mode: PipelineMode.ModeWriter,
+    iteration: 0,
+    maxLoops: null,
     status: "starting",
     stage: "",
     proposal: "",
@@ -106,6 +124,7 @@ function makeJob(over: Partial<SceneJob> = {}): SceneJob {
     revisionId: "",
     model: "",
     truncated: false,
+    partial: false,
     stopping: false,
     cancelRequested: false,
     accepting: false,
@@ -123,8 +142,11 @@ interface PipelineState {
   /** Why «Genera» did not start (empty beat, draft not saved...). */
   startNotice: { sceneId: string; text: string } | null;
 
-  /** Starts a Writer job on the open scene. Resolves true when the job was started. */
-  generate: () => Promise<boolean>;
+  /**
+   * Starts a job on the open scene: Writer only by default, Write + Review or
+   * Auto-Refine with `mode`. Resolves true when the job was started.
+   */
+  generate: (mode?: PipelineMode) => Promise<boolean>;
   /** Stop Generation: CancelJob; the UI follows the real state of the job. */
   stop: (sceneId: string) => Promise<void>;
   /**
@@ -144,7 +166,8 @@ interface PipelineState {
    *    active revision of the scene (not yet accepted); a proposal the author had
    *    discarded cannot be told apart, so it comes back too (the revision stays in
    *    the history; «Scarta» removes it again);
-   *  - failed and canceled jobs are not restored: nothing is left to decide.
+   *  - a canceled or failed job comes back only when it left a partial revision (same
+   *    rule as completed ones); without it nothing is left to decide.
    * Never throws.
    */
   restore: () => Promise<void>;
@@ -158,6 +181,7 @@ interface PipelineState {
 type Buffered =
   | { kind: "stage"; ev: PipelineStageEvent }
   | { kind: "chunk"; ev: WriterChunkEvent }
+  | { kind: "report"; ev: ReviewerReportEvent }
   | { kind: "error"; ev: PipelineErrorEvent };
 
 // Non-reactive state.
@@ -173,7 +197,13 @@ export const BEAT_MISSING_TEXT =
   "Scrivi prima il beat nell'Inspector: dice al Writer cosa deve accadere nella scena.";
 export const STALE_BASE_TEXT =
   "La bozza è cambiata dopo l'avvio della generazione: l'ho ricaricata dal progetto. La proposta resta visibile e puoi copiarla, ma non si può più accettare in blocco.";
-export const CANCELED_TEXT = "Generazione interrotta: nessuna proposta salvata.";
+export const CANCELED_TEXT = "Generazione interrotta: il modello non aveva ancora scritto niente.";
+export const PARTIAL_TEXT =
+  "Generazione interrotta: questa è la proposta parziale, il testo si ferma dove il modello era arrivato. Puoi accettarla o scartarla; resta comunque nella cronologia delle revisioni.";
+export const REVIEW_CANCELED_TEXT =
+  "Revisione interrotta: il testo del Writer è completo e puoi accettarlo, ma non è stato valutato.";
+export const PARTIAL_READ_FAILED_TEXT =
+  "Generazione interrotta. Non sono riuscito a leggere il testo parziale: se il modello ne aveva scritto, lo trovi nella cronologia delle revisioni.";
 
 function isActive(j: SceneJob | undefined): boolean {
   return !!j && (j.status === "starting" || j.status === "running");
@@ -250,7 +280,32 @@ function forget(sceneId: string) {
   buffers.delete(sceneId);
 }
 
-function fail(sceneId: string, code: ErrorCode, message: string) {
+/**
+ * Scenes whose canceled or failed job may still turn into a partial proposal (the job
+ * and revision reads are in flight): the draft stays locked meanwhile, so the author
+ * cannot type text that the proposal would then lock out or put in conflict.
+ */
+const resolvingPartial = new Set<string>();
+
+/**
+ * A job that did not complete but left a revision: the partial text of a stream that
+ * stopped (ADR 0015), or the complete Writer text of a job that was canceled or failed
+ * while the Reviewer ran (review_invalid_json). Either way the author decides on it.
+ */
+function keepsRevision(info: JobInfo): boolean {
+  return (
+    !!info.revisionId &&
+    (info.status === JobStatus.JobCanceled || info.status === JobStatus.JobFailed)
+  );
+}
+
+function mayHavePartial(info?: JobInfo): boolean {
+  return !info || keepsRevision(info);
+}
+
+function fail(sceneId: string, code: ErrorCode, message: string, info?: JobInfo) {
+  const jobId = get().byScene[sceneId]?.jobId ?? null;
+  if (jobId && mayHavePartial(info)) resolvingPartial.add(sceneId);
   flushNow();
   forget(sceneId);
   useSceneStore.getState().bumpRevisions(sceneId);
@@ -262,9 +317,13 @@ function fail(sceneId: string, code: ErrorCode, message: string) {
     stopping: false,
     finishedAt: Date.now(),
   });
+  // A stream that broke after some text may have left a partial revision.
+  if (jobId) void showPartial(sceneId, jobId, "failed", info);
 }
 
-function markCanceled(sceneId: string) {
+function markCanceled(sceneId: string, info?: JobInfo) {
+  const jobId = get().byScene[sceneId]?.jobId ?? null;
+  if (jobId && mayHavePartial(info)) resolvingPartial.add(sceneId);
   flushNow();
   forget(sceneId);
   useSceneStore.getState().bumpRevisions(sceneId);
@@ -275,6 +334,62 @@ function markCanceled(sceneId: string) {
     stopping: false,
     finishedAt: Date.now(),
   });
+  if (jobId) void showPartial(sceneId, jobId, "canceled", info);
+}
+
+/**
+ * The job ended canceled or failed: when the backend kept its partial text (JobInfo.partial
+ * and a revisionId) the entry becomes a proposal the author can accept or discard.
+ * `info` is the job when the caller already read it. A failed read is told for a canceled
+ * job (the notice would otherwise claim that nothing was written); a failed job already
+ * shows its own error.
+ */
+async function showPartial(
+  sceneId: string,
+  jobId: string,
+  from: "canceled" | "failed",
+  info?: JobInfo,
+): Promise<void> {
+  try {
+    await resolvePartial(sceneId, jobId, from, info);
+  } finally {
+    if (resolvingPartial.delete(sceneId)) syncLock();
+  }
+}
+
+async function resolvePartial(
+  sceneId: string,
+  jobId: string,
+  from: "canceled" | "failed",
+  info?: JobInfo,
+): Promise<void> {
+  const e = epoch;
+  const current = () => {
+    const j = get().byScene[sceneId];
+    return e === epoch && j && j.jobId === jobId && j.status === from ? j : null;
+  };
+  try {
+    const job = info ?? (await StudioService.GetJob(jobId));
+    if (!current()) return;
+    if (!keepsRevision(job)) return;
+    const rev = await ProjectService.GetRevision(job.revisionId);
+    const j = current();
+    if (!j) return;
+    patch(sceneId, {
+      status: "completed",
+      stage: STAGES.completed,
+      proposal: splitSingleNewlines(rev.contentMd),
+      revisionId: job.revisionId,
+      snapshotRevisionId: job.snapshotRevisionId,
+      model: job.model || rev.modelUsed || j.model,
+      truncated: false,
+      partial: job.partial,
+      actionError: !job.partial && from === "canceled" ? REVIEW_CANCELED_TEXT : null,
+    });
+    useSceneStore.getState().bumpRevisions(sceneId);
+  } catch {
+    if (current() && from === "canceled") patch(sceneId, { actionError: PARTIAL_READ_FAILED_TEXT });
+  }
 }
 
 /** The entry is still the running job `jobId` of this project. */
@@ -293,11 +408,11 @@ async function syncJob(sceneId: string, jobId: string): Promise<void> {
     const job = await StudioService.GetJob(jobId);
     if (!live(sceneId, jobId, e)) return;
     if (job.status === JobStatus.JobCanceled) {
-      markCanceled(sceneId);
+      markCanceled(sceneId, job);
     } else if (job.status === JobStatus.JobFailed) {
       const code = codeOf(job.errorCode);
-      if (code === "canceled") markCanceled(sceneId);
-      else fail(sceneId, code, job.errorCode);
+      if (code === "canceled") markCanceled(sceneId, job);
+      else fail(sceneId, code, job.errorCode, job);
     } else if (job.status === JobStatus.JobCompleted) {
       if (!job.revisionId) {
         fail(sceneId, "empty_response", "job completed without a revision");
@@ -308,9 +423,12 @@ async function syncJob(sceneId: string, jobId: string): Promise<void> {
       flushNow();
       forget(sceneId);
       useSceneStore.getState().bumpRevisions(sceneId);
+      // The stored reports are authoritative over the live ones.
+      if (job.mode !== PipelineMode.ModeWriter) void useReviewerStore.getState().refresh(sceneId);
       patch(sceneId, {
         status: "completed",
         stage: STAGES.completed,
+        iteration: job.iteration,
         proposal: splitSingleNewlines(rev.contentMd),
         revisionId: job.revisionId,
         snapshotRevisionId: job.snapshotRevisionId,
@@ -333,7 +451,13 @@ function dispatch(b: Buffered) {
   const jobId = b.ev.jobId;
   const j = get().byScene[sceneId];
   if (!j || j.jobId !== jobId || !isActive(j)) return;
+  if (b.kind === "report") {
+    useReviewerStore.getState().applyReport(b.ev);
+    return;
+  }
   if (b.kind === "chunk") {
+    // The Reviewer answers in JSON, not in the stream: only the Writer passes write the proposal.
+    if (j.stage === STAGES.reviewing) return;
     const delta = b.ev.delta ?? "";
     const reasoning = b.ev.reasoningDelta ?? "";
     if (!delta && !reasoning) return;
@@ -345,9 +469,25 @@ function dispatch(b: Buffered) {
     if (j.firstChunkAt === null) patch(sceneId, { firstChunkAt: Date.now() });
     scheduleFrame();
   } else if (b.kind === "stage") {
-    patch(sceneId, { stage: b.ev.stage });
+    patch(sceneId, { stage: b.ev.stage, iteration: b.ev.iteration ?? 0 });
+    if (b.ev.stage === STAGES.refining) {
+      // A refine pass rewrites the text: its chunks are the new proposal (the previous
+      // pass stays in the history), so the buffer starts again.
+      acc.set(sceneId, { proposal: "", reasoning: "" });
+      dirty.add(sceneId);
+      patch(sceneId, { firstChunkAt: null });
+      scheduleFrame();
+    }
     // The snapshot of the human text is taken before writing: the Inspector list gains it.
     if (b.ev.stage === STAGES.writing) useSceneStore.getState().bumpRevisions(sceneId);
+    // The backend moves the status of the scene by itself (in_review, needs_revision: ADR 0015).
+    if (
+      b.ev.stage === STAGES.writing ||
+      (b.ev.stage === STAGES.reviewing && b.ev.iteration === 0) ||
+      b.ev.stage === STAGES.completed
+    ) {
+      void useTreeStore.getState().refresh();
+    }
     if (b.ev.stage === STAGES.completed) void syncJob(sceneId, jobId);
   } else if (b.ev.code === "canceled") {
     markCanceled(sceneId);
@@ -401,6 +541,7 @@ export function startPipelineListeners(): () => void {
     onEvent(EVENTS.configChanged, dropConfigErrors),
     onEvent(EVENTS.pipelineStage, (ev) => route({ kind: "stage", ev })),
     onEvent(EVENTS.writerChunk, (ev) => route({ kind: "chunk", ev })),
+    onEvent(EVENTS.reviewerReport, (ev) => route({ kind: "report", ev })),
     onEvent(EVENTS.pipelineError, (ev) => route({ kind: "error", ev })),
   ];
   return () => offs.forEach((off) => off());
@@ -428,7 +569,7 @@ export const usePipelineStore = create<PipelineState>()(() => ({
   byScene: {},
   startNotice: null,
 
-  generate: async () => {
+  generate: async (mode = PipelineMode.ModeWriter) => {
     const scene = useSceneStore.getState();
     const sceneId = scene.sceneId;
     if (!sceneId || scene.loadStatus !== "ready") return false;
@@ -451,7 +592,7 @@ export const usePipelineStore = create<PipelineState>()(() => ({
       // job in place. Nothing typed from here on can be lost or erased by the result.
       scene.captureEditor();
       forget(sceneId);
-      set((s) => ({ byScene: { ...s.byScene, [sceneId]: makeJob() } }));
+      set((s) => ({ byScene: { ...s.byScene, [sceneId]: makeJob({ mode }) } }));
       /** The start was refused: back to what the scene showed before (unlocks the editor). */
       const back = () => {
         if (e !== epoch) return;
@@ -477,7 +618,16 @@ export const usePipelineStore = create<PipelineState>()(() => ({
       }
       let jobId: string;
       try {
-        jobId = await StudioService.RunScenePipeline(sceneId, PipelineMode.ModeWriter);
+        if (mode === PipelineMode.ModeAutoRefine) {
+          // The cap shows as «Revisione 1/3»; without it the label is just the iteration.
+          void ProjectService.GetProjectSettings()
+            .then((st) => {
+              if (e === epoch)
+                patch(sceneId, { maxLoops: Math.min(Math.max(st.refineMaxLoops, 0), 3) });
+            })
+            .catch(() => undefined);
+        }
+        jobId = await StudioService.RunScenePipeline(sceneId, mode);
       } catch (err) {
         if (e !== epoch) return false;
         const a = toAppError(err);
@@ -575,18 +725,25 @@ export const usePipelineStore = create<PipelineState>()(() => ({
       return; // Nothing to restore; «Genera» still works.
     }
     if (e !== epoch) return;
-    // Newest job of each scene (the list is newest first).
+    // Newest job of each scene (the list is newest first). The Summarizer jobs of ApproveScene
+    // are not proposals: they never lock the draft nor open the proposal pane.
     const newest = new Map<string, JobInfo>();
-    for (const j of jobs) if (!newest.has(j.sceneId)) newest.set(j.sceneId, j);
+    for (const j of jobs) {
+      if (j.mode === PipelineMode.ModeSummarize) continue;
+      if (!newest.has(j.sceneId)) newest.set(j.sceneId, j);
+    }
     const running = [...newest.values()].filter((j) => j.status === JobStatus.JobRunning);
+    // Completed jobs and the text left by canceled or failed ones (ADR 0015).
     const done = [...newest.values()].filter(
-      (j) => j.status === JobStatus.JobCompleted && j.revisionId !== "",
+      (j) => j.revisionId !== "" && (j.status === JobStatus.JobCompleted || keepsRevision(j)),
     );
 
     const entries: Record<string, SceneJob> = {};
     for (const j of running) {
       entries[j.sceneId] = makeJob({
         jobId: j.jobId,
+        mode: j.mode,
+        iteration: j.iteration,
         status: "running",
         stage: j.stage,
         startedAt: Date.parse(j.startedAt) || Date.now(),
@@ -607,9 +764,17 @@ export const usePipelineStore = create<PipelineState>()(() => ({
           if (!j.snapshotRevisionId || active.get(j.sceneId) !== j.snapshotRevisionId) return;
           try {
             const rev = await ProjectService.GetRevision(j.revisionId);
+            const failedCode = j.status === JobStatus.JobFailed ? codeOf(j.errorCode) : null;
             entries[j.sceneId] = makeJob({
               jobId: j.jobId,
+              mode: j.mode,
+              iteration: j.iteration,
               status: "completed",
+              partial: j.partial,
+              error:
+                failedCode && failedCode !== "canceled"
+                  ? { code: failedCode, message: j.errorCode }
+                  : null,
               stage: STAGES.completed,
               proposal: splitSingleNewlines(rev.contentMd),
               startedAt: Date.parse(j.startedAt) || Date.now(),
@@ -652,6 +817,7 @@ export const usePipelineStore = create<PipelineState>()(() => ({
     acc.clear();
     dirty.clear();
     launching.clear();
+    resolvingPartial.clear();
     set({ byScene: {}, startNotice: null });
   },
 }));
@@ -664,7 +830,9 @@ export function isDraftLocked(job: SceneJob | undefined): boolean {
 // The draft of the open scene follows the job of that scene.
 function syncLock() {
   const sceneId = useSceneStore.getState().sceneId;
-  const want = sceneId ? isDraftLocked(get().byScene[sceneId]) : false;
+  const want = sceneId
+    ? isDraftLocked(get().byScene[sceneId]) || resolvingPartial.has(sceneId)
+    : false;
   useSceneStore.getState().setLocked(want);
 }
 usePipelineStore.subscribe(syncLock);

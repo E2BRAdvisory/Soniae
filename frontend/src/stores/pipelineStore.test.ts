@@ -13,6 +13,7 @@ vi.mock("../lib/canonicalize", () => ({
 }));
 
 import { act } from "@testing-library/react";
+import { JobStatus, PipelineMode } from "../lib/backend";
 import { EVENTS } from "../lib/events";
 import {
   ProjectService,
@@ -23,20 +24,25 @@ import {
   listenerCount,
   node,
   resetBackend,
+  reviewReport,
 } from "../test/backend";
 import {
   BEAT_MISSING_TEXT,
   CANCELED_TEXT,
+  PARTIAL_READ_FAILED_TEXT,
   STALE_BASE_TEXT,
   startPipelineListeners,
   usePipelineStore,
 } from "./pipelineStore";
+import { useReviewerStore } from "./reviewerStore";
 import { registerEditorSource, useSceneStore } from "./sceneStore";
 import { useStatsStore } from "./statsStore";
 import { useTreeStore } from "./treeStore";
 
-const stage = (sceneId: string, jobId: string, s: string) =>
-  emit(EVENTS.pipelineStage, { jobId, sceneId, stage: s, iteration: 0 });
+const stage = (sceneId: string, jobId: string, s: string, iteration = 0) =>
+  emit(EVENTS.pipelineStage, { jobId, sceneId, stage: s, iteration });
+const reportEvent = (sceneId: string, jobId: string, revisionId = "rev1") =>
+  emit(EVENTS.reviewerReport, { jobId, sceneId, revisionId, report: reviewReport({ score: 5 }) });
 const chunk = (sceneId: string, jobId: string, delta: string, reasoningDelta = "") =>
   emit(EVENTS.writerChunk, { jobId, sceneId, delta, reasoningDelta });
 const errorEvent = (sceneId: string, jobId: string, code: string) =>
@@ -75,6 +81,9 @@ function jobInfo(over: Record<string, unknown> = {}) {
     model: "gemma",
     truncated: false,
     errorCode: "",
+    iteration: 0,
+    facts: [],
+    partial: false,
     ...over,
   };
 }
@@ -108,6 +117,7 @@ beforeEach(() => {
   useSceneStore.getState().reset();
   useTreeStore.getState().reset();
   useStatsStore.getState().reset();
+  useReviewerStore.getState().reset();
   ProjectService.SaveDraft.mockImplementation(
     async (i: { sceneId: string; contentMd: string; expectedVersion: number }) =>
       draft(i.sceneId, i.contentMd, i.expectedVersion + 1),
@@ -124,11 +134,13 @@ describe("pipelineStore: start", () => {
   it("subscribes the three events once and unsubscribes them", () => {
     expect(listenerCount(EVENTS.pipelineStage)).toBe(1);
     expect(listenerCount(EVENTS.writerChunk)).toBe(1);
+    expect(listenerCount(EVENTS.reviewerReport)).toBe(1);
     expect(listenerCount(EVENTS.pipelineError)).toBe(1);
     expect(listenerCount(EVENTS.configChanged)).toBe(1);
     off();
     expect(listenerCount(EVENTS.pipelineStage)).toBe(0);
     expect(listenerCount(EVENTS.writerChunk)).toBe(0);
+    expect(listenerCount(EVENTS.reviewerReport)).toBe(0);
     expect(listenerCount(EVENTS.pipelineError)).toBe(0);
     expect(listenerCount(EVENTS.configChanged)).toBe(0);
   });
@@ -468,8 +480,9 @@ describe("pipelineStore: stop and errors", () => {
     expect(job().stopping).toBe(true);
     errorEvent("s1", "j1", "canceled");
     expect(job()).toMatchObject({ status: "canceled", proposal: "", error: null });
+    await settle();
     expect(useSceneStore.getState().locked).toBe(false);
-    expect(CANCELED_TEXT).toMatch(/nessuna proposta salvata/);
+    expect(CANCELED_TEXT).toMatch(/non aveva ancora scritto/);
   });
 
   it("Stop is confirmed by GetJob when the event does not arrive", async () => {
@@ -527,6 +540,7 @@ describe("pipelineStore: stop and errors", () => {
     errorEvent("s1", "j1", "reasoning_exhausted");
     expect(job()).toMatchObject({ status: "failed", proposal: "" });
     expect(job().error?.code).toBe("reasoning_exhausted");
+    await settle();
     expect(useSceneStore.getState().locked).toBe(false);
   });
 
@@ -550,6 +564,7 @@ describe("pipelineStore: lock", () => {
     });
     expect(ProjectService.SaveDraft).not.toHaveBeenCalled();
     errorEvent("s1", "j1", "provider_unavailable");
+    await settle();
     expect(useSceneStore.getState().locked).toBe(false);
   });
 
@@ -755,5 +770,413 @@ describe("pipelineStore: revisions list of the Inspector", () => {
     const v = version();
     stage("s1", "j1", "writing");
     expect(version()).toBe(v);
+  });
+});
+
+describe("pipelineStore: partial proposal (ADR 0015)", () => {
+  const partialInfo = (over: Record<string, unknown> = {}) =>
+    jobInfo({ status: "canceled", stage: "writing", partial: true, revisionId: "revP", ...over });
+
+  async function runningWithChunk() {
+    await open();
+    await start();
+    chunk("s1", "j1", "streamed");
+    await frame();
+  }
+
+  it("a canceled job with a partial revision becomes a partial proposal", async () => {
+    await runningWithChunk();
+    StudioService.GetJob.mockResolvedValue(partialInfo());
+    ProjectService.GetRevision.mockResolvedValue({
+      id: "revP",
+      sceneId: "s1",
+      contentMd: "Testo parziale",
+      modelUsed: "gemma",
+    });
+    errorEvent("s1", "j1", "canceled");
+    await settle();
+    expect(StudioService.GetJob).toHaveBeenCalledWith("j1");
+    expect(ProjectService.GetRevision).toHaveBeenCalledWith("revP");
+    expect(job()).toMatchObject({
+      status: "completed",
+      partial: true,
+      proposal: "Testo parziale",
+      revisionId: "revP",
+      snapshotRevisionId: "snap1",
+      error: null,
+    });
+    // Like a complete proposal: the draft stays with the author until the decision.
+    expect(useSceneStore.getState().locked).toBe(true);
+  });
+
+  it("is reached through GetJob when the cancel event never arrives (no second read of the job)", async () => {
+    await runningWithChunk();
+    StudioService.GetJob.mockResolvedValue(partialInfo());
+    ProjectService.GetRevision.mockResolvedValue({
+      id: "revP",
+      contentMd: "Testo parziale",
+      modelUsed: "gemma",
+    });
+    await act(async () => {
+      await usePipelineStore.getState().stop("s1");
+    });
+    await settle();
+    expect(job()).toMatchObject({ status: "completed", partial: true });
+    expect(StudioService.GetJob).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the editor locked while the partial is being read, never unlocking in between", async () => {
+    await runningWithChunk();
+    const lockLog: boolean[] = [];
+    const unsub = useSceneStore.subscribe((s) => lockLog.push(s.locked));
+    let release: (v: unknown) => void = () => {};
+    StudioService.GetJob.mockReturnValue(new Promise((r) => (release = r)));
+    ProjectService.GetRevision.mockResolvedValue({
+      id: "revP",
+      contentMd: "Testo parziale",
+      modelUsed: "gemma",
+    });
+    errorEvent("s1", "j1", "canceled");
+    await settle();
+    expect(job().status).toBe("canceled");
+    expect(useSceneStore.getState().locked).toBe(true);
+    release(partialInfo());
+    await settle();
+    unsub();
+    expect(job()).toMatchObject({ status: "completed", partial: true });
+    expect(useSceneStore.getState().locked).toBe(true);
+    expect(lockLog).not.toContain(false);
+  });
+
+  it("unlocks when no partial text was kept", async () => {
+    await runningWithChunk();
+    StudioService.GetJob.mockResolvedValue(partialInfo({ partial: false, revisionId: "" }));
+    errorEvent("s1", "j1", "canceled");
+    await settle();
+    expect(job().status).toBe("canceled");
+    expect(useSceneStore.getState().locked).toBe(false);
+  });
+
+  it("accepts the partial proposal with the same AcceptMerge", async () => {
+    await runningWithChunk();
+    StudioService.GetJob.mockResolvedValue(partialInfo());
+    ProjectService.GetRevision.mockResolvedValue({
+      id: "revP",
+      contentMd: "Testo parziale",
+      modelUsed: "gemma",
+    });
+    errorEvent("s1", "j1", "canceled");
+    await settle();
+    StudioService.AcceptMerge.mockResolvedValue({
+      revision: { id: "revH" },
+      draft: draft("s1", "CANON:Testo parziale", 9),
+    });
+    await act(async () => {
+      await usePipelineStore.getState().accept("s1");
+    });
+    expect(StudioService.AcceptMerge).toHaveBeenCalledWith("s1", "snap1", "CANON:Testo parziale");
+    expect(job()).toBeUndefined();
+    expect(useSceneStore.getState().locked).toBe(false);
+  });
+
+  it("discarding it frees the draft and keeps nothing on screen", async () => {
+    await runningWithChunk();
+    StudioService.GetJob.mockResolvedValue(partialInfo());
+    ProjectService.GetRevision.mockResolvedValue({ id: "revP", contentMd: "x", modelUsed: "" });
+    errorEvent("s1", "j1", "canceled");
+    await settle();
+    act(() => usePipelineStore.getState().discard("s1"));
+    expect(job()).toBeUndefined();
+    expect(useSceneStore.getState().locked).toBe(false);
+  });
+
+  it("a cancel before any text stays canceled and does not read a revision", async () => {
+    await open();
+    await start();
+    StudioService.GetJob.mockResolvedValue(partialInfo({ partial: false, revisionId: "" }));
+    errorEvent("s1", "j1", "canceled");
+    await settle();
+    expect(ProjectService.GetRevision).not.toHaveBeenCalled();
+    expect(job()).toMatchObject({ status: "canceled", partial: false, actionError: null });
+  });
+
+  it("tells the author when the partial text cannot be read", async () => {
+    await runningWithChunk();
+    StudioService.GetJob.mockResolvedValue(partialInfo());
+    ProjectService.GetRevision.mockRejectedValue(appError("internal"));
+    errorEvent("s1", "j1", "canceled");
+    await settle();
+    expect(job()).toMatchObject({ status: "canceled", actionError: PARTIAL_READ_FAILED_TEXT });
+  });
+
+  it("a stream that fails mid-way keeps its error and offers the partial text", async () => {
+    await runningWithChunk();
+    StudioService.GetJob.mockResolvedValue(
+      partialInfo({ status: "failed", errorCode: "provider_unavailable" }),
+    );
+    ProjectService.GetRevision.mockResolvedValue({ id: "revP", contentMd: "Metà", modelUsed: "" });
+    errorEvent("s1", "j1", "provider_unavailable");
+    await settle();
+    expect(job()).toMatchObject({
+      status: "completed",
+      partial: true,
+      proposal: "Metà",
+      error: { code: "provider_unavailable" },
+    });
+  });
+
+  it("a failed job without partial text stays failed, even if reading the job fails", async () => {
+    await open();
+    await start();
+    StudioService.GetJob.mockRejectedValue(appError("internal"));
+    errorEvent("s1", "j1", "provider_unavailable");
+    await settle();
+    expect(job()).toMatchObject({ status: "failed", actionError: null });
+  });
+
+  it("drops a late partial answer after the project changed", async () => {
+    await runningWithChunk();
+    let resolveRev!: (v: unknown) => void;
+    StudioService.GetJob.mockResolvedValue(partialInfo());
+    ProjectService.GetRevision.mockReturnValue(new Promise((r) => (resolveRev = r)));
+    errorEvent("s1", "j1", "canceled");
+    await settle();
+    usePipelineStore.getState().reset();
+    resolveRev({ id: "revP", contentMd: "tardi", modelUsed: "" });
+    await settle();
+    expect(job()).toBeUndefined();
+  });
+
+  it("restore brings back the partial proposal of a canceled job while its snapshot is active", async () => {
+    useTreeStore.setState({
+      tree: [],
+    });
+    ProjectService.GetTree.mockResolvedValue([
+      { ...node({ id: "s1", activeRevisionId: "snap1" }), children: [] },
+    ]);
+    StudioService.ListJobs.mockResolvedValue([partialInfo()]);
+    ProjectService.GetRevision.mockResolvedValue({
+      id: "revP",
+      contentMd: "Testo parziale",
+      modelUsed: "gemma",
+    });
+    await act(async () => {
+      await usePipelineStore.getState().restore();
+    });
+    expect(job()).toMatchObject({ status: "completed", partial: true, proposal: "Testo parziale" });
+  });
+
+  it("restore ignores a canceled job without partial text or whose snapshot was replaced", async () => {
+    ProjectService.GetTree.mockResolvedValue([
+      { ...node({ id: "s1", activeRevisionId: "other" }), children: [] },
+    ]);
+    StudioService.ListJobs.mockResolvedValue([partialInfo()]);
+    await act(async () => {
+      await usePipelineStore.getState().restore();
+    });
+    expect(job()).toBeUndefined();
+
+    StudioService.ListJobs.mockResolvedValue([partialInfo({ partial: false, revisionId: "" })]);
+    await act(async () => {
+      await usePipelineStore.getState().restore();
+    });
+    expect(job()).toBeUndefined();
+  });
+});
+
+describe("pipelineStore: Reviewer and Auto-Refine (M5)", () => {
+  async function startMode(mode: PipelineMode, jobId = "j1") {
+    StudioService.RunScenePipeline.mockResolvedValueOnce(jobId);
+    await act(async () => {
+      await usePipelineStore.getState().generate(mode);
+    });
+  }
+
+  it("starts the mode it is asked for and keeps it for «Rigenera»", async () => {
+    await open();
+    await startMode(PipelineMode.ModeWriterReview);
+    expect(StudioService.RunScenePipeline).toHaveBeenCalledWith("s1", "writer_review");
+    expect(job()).toMatchObject({ mode: "writer_review", status: "running" });
+  });
+
+  it("follows the iteration of the stage events", async () => {
+    await open();
+    await startMode(PipelineMode.ModeAutoRefine);
+    await act(async () => {
+      stage("s1", "j1", "writing");
+      stage("s1", "j1", "reviewing", 0);
+    });
+    expect(job()).toMatchObject({ stage: "reviewing", iteration: 0 });
+    await act(async () => {
+      stage("s1", "j1", "refining", 1);
+    });
+    expect(job()).toMatchObject({ stage: "refining", iteration: 1 });
+  });
+
+  it("starts the proposal again at a refine pass: the chunks are the text of the rewrite", async () => {
+    await open();
+    await startMode(PipelineMode.ModeAutoRefine);
+    await act(async () => {
+      stage("s1", "j1", "writing");
+      chunk("s1", "j1", "Prima stesura.");
+    });
+    await frame();
+    expect(job().proposal).toBe("Prima stesura.");
+    await act(async () => {
+      stage("s1", "j1", "reviewing", 0);
+      stage("s1", "j1", "refining", 1);
+    });
+    await frame();
+    expect(job().proposal).toBe("");
+    await act(async () => {
+      chunk("s1", "j1", "Seconda ");
+      chunk("s1", "j1", "stesura.");
+    });
+    await frame();
+    expect(job().proposal).toBe("Seconda stesura.");
+  });
+
+  it("ignores chunks while the Reviewer works", async () => {
+    await open();
+    await startMode(PipelineMode.ModeWriterReview);
+    await act(async () => {
+      stage("s1", "j1", "writing");
+      chunk("s1", "j1", "Testo.");
+      stage("s1", "j1", "reviewing", 0);
+      chunk("s1", "j1", " rumore");
+    });
+    await frame();
+    expect(job().proposal).toBe("Testo.");
+  });
+
+  it("routes the report of its own job to the reviewer store, dropping other jobs and scenes", async () => {
+    await open();
+    await useReviewerStore.getState().load("s1");
+    await startMode(PipelineMode.ModeWriterReview);
+    await act(async () => {
+      reportEvent("s1", "OTHER");
+      reportEvent("s2", "j1");
+    });
+    expect(useReviewerStore.getState().items).toHaveLength(0);
+    await act(async () => {
+      reportEvent("s1", "j1", "revW");
+    });
+    expect(useReviewerStore.getState().items).toMatchObject([
+      { revisionId: "revW", score: 5, jobId: "j1" },
+    ]);
+  });
+
+  it("buffers a report that arrives before the jobId is known", async () => {
+    await open();
+    await useReviewerStore.getState().load("s1");
+    let resolveRun: (id: string) => void = () => undefined;
+    StudioService.RunScenePipeline.mockReturnValueOnce(
+      new Promise<string>((r) => {
+        resolveRun = r;
+      }),
+    );
+    let started: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      started = usePipelineStore.getState().generate(PipelineMode.ModeWriterReview);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      reportEvent("s1", "j1");
+      resolveRun("j1");
+      await started;
+    });
+    expect(useReviewerStore.getState().items).toHaveLength(1);
+  });
+
+  it("refreshes the tree when the backend moves the status of the scene", async () => {
+    await open();
+    await startMode(PipelineMode.ModeWriterReview);
+    ProjectService.GetTree.mockClear();
+    await act(async () => {
+      stage("s1", "j1", "reviewing", 0);
+    });
+    expect(ProjectService.GetTree).toHaveBeenCalled();
+  });
+
+  it("at completion reloads the stored reports and shows the last revision", async () => {
+    await open();
+    await useReviewerStore.getState().load("s1");
+    await startMode(PipelineMode.ModeWriterReview);
+    StudioService.GetJob.mockResolvedValue(
+      jobInfo({ mode: "writer_review", iteration: 0, revisionId: "revW" }),
+    );
+    ProjectService.GetRevision.mockResolvedValue({
+      id: "revW",
+      contentMd: "Testo",
+      modelUsed: "m",
+    });
+    StudioService.ListRevisionReviews.mockClear();
+    await act(async () => {
+      stage("s1", "j1", "completed", 0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(job()).toMatchObject({ status: "completed", revisionId: "revW", proposal: "Testo" });
+    expect(StudioService.ListRevisionReviews).toHaveBeenCalledWith("s1");
+  });
+
+  it("a review that fails after the Writer keeps the Writer text as a proposal, with the error", async () => {
+    await open();
+    await startMode(PipelineMode.ModeWriterReview);
+    StudioService.GetJob.mockResolvedValue(
+      jobInfo({
+        mode: "writer_review",
+        status: JobStatus.JobFailed,
+        errorCode: "review_invalid_json",
+        revisionId: "revW",
+        partial: false,
+      }),
+    );
+    ProjectService.GetRevision.mockResolvedValue({
+      id: "revW",
+      contentMd: "Testo",
+      modelUsed: "m",
+    });
+    await act(async () => {
+      errorEvent("s1", "j1", "review_invalid_json");
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(job()).toMatchObject({
+      status: "completed",
+      partial: false,
+      proposal: "Testo",
+      revisionId: "revW",
+      error: { code: "review_invalid_json" },
+    });
+    expect(useSceneStore.getState().locked).toBe(true);
+  });
+
+  it("restore rebuilds mode and iteration of a running job and skips the Summarizer jobs", async () => {
+    StudioService.ListJobs.mockResolvedValue([
+      jobInfo({
+        jobId: "sum",
+        mode: "summarize",
+        status: JobStatus.JobRunning,
+        stage: "assembling",
+        snapshotRevisionId: "",
+        revisionId: "rH",
+      }),
+      jobInfo({
+        jobId: "j7",
+        sceneId: "s2",
+        mode: "auto_refine",
+        status: JobStatus.JobRunning,
+        stage: "refining",
+        iteration: 2,
+        revisionId: "",
+      }),
+    ]);
+    StudioService.GetJob.mockResolvedValue(
+      jobInfo({ jobId: "j7", sceneId: "s2", status: JobStatus.JobRunning, revisionId: "" }),
+    );
+    await act(async () => {
+      await usePipelineStore.getState().restore();
+    });
+    expect(job("s1")).toBeUndefined();
+    expect(job("s2")).toMatchObject({ mode: "auto_refine", iteration: 2, status: "running" });
   });
 });

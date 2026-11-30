@@ -24,17 +24,21 @@ export function BibleList() {
   const entries = useBibleStore((s) => s.entries);
   const target = useBibleStore((s) => s.target);
   const select = useBibleStore((s) => s.select);
+  const categoryFilter = useBibleStore((s) => s.categoryFilter);
+  const setCategoryFilter = useBibleStore((s) => s.setCategoryFilter);
   const [query, setQuery] = useState("");
 
   const groups = useMemo(() => {
     const q = normalizeText(query.trim());
-    return CATEGORIES.map((category) => ({
-      category,
-      items: entries.filter(
-        (e) => e.category === category && (q === "" || normalizeText(e.name).includes(q)),
-      ),
-    }));
-  }, [entries, query]);
+    return CATEGORIES.filter((c) => categoryFilter === null || c === categoryFilter).map(
+      (category) => ({
+        category,
+        items: entries.filter(
+          (e) => e.category === category && (q === "" || normalizeText(e.name).includes(q)),
+        ),
+      }),
+    );
+  }, [entries, query, categoryFilter]);
 
   const selectedId = target && "id" in target ? target.id : null;
   const creating = target && "create" in target ? target.create : null;
@@ -50,6 +54,20 @@ export function BibleList() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        {categoryFilter !== null && (
+          <Stack
+            direction="row"
+            spacing={1}
+            sx={{ alignItems: "center", justifyContent: "space-between", mt: 1 }}
+          >
+            <Typography variant="caption" color="text.secondary" role="status">
+              Filtro: {CATEGORY_LABEL[categoryFilter]}
+            </Typography>
+            <Button size="small" onClick={() => setCategoryFilter(null)}>
+              Mostra tutte
+            </Button>
+          </Stack>
+        )}
       </Box>
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 1, pb: 2 }}>
         {groups.map(({ category, items }) => (

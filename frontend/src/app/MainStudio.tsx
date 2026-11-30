@@ -3,6 +3,7 @@ import { Box } from "@mui/material";
 import { BibleView } from "../features/bible/BibleView";
 import { ProjectView } from "../features/project/ProjectView";
 import { EditorPane } from "../features/editor/EditorPane";
+import { StatusBar } from "../features/editor/StatusBar";
 import { Inspector } from "../features/inspector/Inspector";
 import { Navigator } from "../features/navigator/Navigator";
 import { NewProjectDialog } from "../features/start/NewProjectDialog";
@@ -87,6 +88,7 @@ function Workspace() {
           aria-label="Navigator"
           hidden={!navigatorOpen}
           sx={{
+            gridColumn: 1,
             borderRight: navigatorOpen ? 1 : 0,
             borderColor: "divider",
             overflow: "hidden",
@@ -101,7 +103,7 @@ function Workspace() {
           aria-label={
             manuscript ? "Editor" : (VIEW_TABS.find((t) => t.value === view)?.label ?? "Editor")
           }
-          sx={{ minWidth: 0, minHeight: 0, bgcolor: "background.paper" }}
+          sx={{ gridColumn: 2, minWidth: 0, minHeight: 0, bgcolor: "background.paper" }}
         >
           <ViewPanel view="manuscript" active={manuscript}>
             <EditorPane />
@@ -122,6 +124,7 @@ function Workspace() {
           aria-label="Inspector"
           hidden={!inspectorOpen}
           sx={{
+            gridColumn: 3,
             borderLeft: inspectorOpen ? 1 : 0,
             borderColor: "divider",
             overflow: "auto",
@@ -132,6 +135,7 @@ function Workspace() {
           <Inspector />
         </Box>
       </Box>
+      <StatusBar />
     </Box>
   );
 }

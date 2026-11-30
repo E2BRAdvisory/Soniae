@@ -15,6 +15,7 @@ import { AppService } from "../../lib/backend";
 import { messageForCode, userMessage, type ErrorCode } from "../../lib/errors";
 import {
   CANCELED_TEXT,
+  PARTIAL_TEXT,
   usePipelineStore,
   type JobError,
   type PipelineStateSnapshot,
@@ -30,10 +31,12 @@ const MODEL_MATRIX_CODES: ReadonlySet<ErrorCode> = new Set([
 ]);
 
 const HINTS: Partial<Record<ErrorCode, string>> = {
+  review_invalid_json:
+    "Suggerimento: nella Model Matrix scegli per il Revisore un modello più capace nel JSON, oppure alza i suoi token massimi di output. Il testo del Writer resta qui sotto.",
   reasoning_exhausted:
     "Suggerimento: nella Model Matrix imposta lo sforzo di ragionamento del Writer su «none», oppure aumenta i token massimi di output.",
   context_overflow:
-    "Suggerimento: riduci i paragrafi di contesto nelle impostazioni del progetto o scollega alcune schede della Story Bible dalla scena.",
+    "Suggerimento: scollega alcune schede della Story Bible dalla scena, riduci i token massimi di output del Writer nella Model Matrix oppure scegli un modello con una finestra di contesto più ampia.",
   invalid_input: "Manca il beat della scena: scrivilo nell'Inspector e riprova.",
   context_length:
     "Suggerimento: riduci i paragrafi di contesto o le schede collegate, oppure scegli un modello con una finestra più ampia.",
@@ -209,7 +212,13 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
           role="status"
           label={stageLabel(job)}
           color={
-            job.status === "failed" ? "error" : job.status === "completed" ? "success" : "default"
+            job.status === "failed"
+              ? "error"
+              : job.status === "completed"
+                ? job.partial
+                  ? "warning"
+                  : "success"
+                : "default"
           }
           icon={active ? <CircularProgress size={12} aria-hidden /> : undefined}
         />
@@ -236,7 +245,14 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
               {CANCELED_TEXT}
             </Alert>
           )}
-          {job.status === "failed" && job.error && <JobErrorAlert error={job.error} />}
+          {(job.status === "failed" || job.status === "completed") && job.error && (
+            <JobErrorAlert error={job.error} />
+          )}
+          {job.status === "completed" && job.partial && (
+            <Alert severity="warning" role="status">
+              {PARTIAL_TEXT}
+            </Alert>
+          )}
           {job.actionError && (
             <Alert
               severity={job.staleBase || job.confirmOverwrite ? "warning" : "error"}
@@ -323,12 +339,16 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
               disabled={job.accepting || job.staleBase}
               onClick={() => void accept(sceneId)}
             >
-              {job.accepting ? "Accettazione…" : "Accetta proposta"}
+              {job.accepting
+                ? "Accettazione…"
+                : job.partial
+                  ? "Accetta proposta parziale"
+                  : "Accetta proposta"}
             </Button>
             <Button size="small" disabled={job.accepting} onClick={() => discard(sceneId)}>
               Scarta
             </Button>
-            <Button size="small" disabled={job.accepting} onClick={() => void generate()}>
+            <Button size="small" disabled={job.accepting} onClick={() => void generate(job.mode)}>
               Rigenera
             </Button>
             <Button size="small" onClick={() => void copy()}>
@@ -338,7 +358,7 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
         )}
         {(job.status === "failed" || job.status === "canceled") && (
           <>
-            <Button size="small" variant="contained" onClick={() => void generate()}>
+            <Button size="small" variant="contained" onClick={() => void generate(job.mode)}>
               Rigenera
             </Button>
             <Button size="small" onClick={() => discard(sceneId)}>

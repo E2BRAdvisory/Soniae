@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -22,7 +23,7 @@ var promptTemplates = template.Must(template.New("prompts").Funcs(template.FuncM
 
 // tagLike matches what could close any tag ("</") or open one of the data
 // tags of the user prompt.
-var tagLike = regexp.MustCompile(`<(/|(?:riassunto|scheda|scena_precedente|testo_attuale|beat)\b)`)
+var tagLike = regexp.MustCompile(`<(/|(?:riassunto|scheda|scena_precedente|testo_attuale|beat|direttive|testo_da_revisionare|scena)\b)`)
 
 // escapeData neutralizes, in manuscript text placed inside a data tag, every
 // sequence that could close or forge a tag: "</" becomes "<\/" and "<scheda"
@@ -66,12 +67,15 @@ type bibleCard struct {
 // template.
 type userData struct {
 	Summaries      []domain.ChapterSummary
+	SceneSummaries []domain.SceneSummary
 	Bible          []bibleCard
 	PrevTitle      string
 	PrevParagraphs []string
 	Current        string
 	SceneTitle     string
 	Beat           string
+	// Directives are the Reviewer's rewrite directives of a refine pass.
+	Directives []string
 }
 
 // categoryLabel is the Italian label shown to the model.
@@ -127,3 +131,77 @@ func renderSystem(m domain.ProjectMeta) (string, error) {
 func renderUser(d userData) (string, error) {
 	return render("writer_user.tmpl", d)
 }
+
+// reviewerSystemData feeds reviewer_system.tmpl.
+type reviewerSystemData struct {
+	Threshold string
+	Criteria  []criterionData
+	Meta      systemData
+}
+
+type criterionData struct {
+	Name   string
+	Weight string
+}
+
+// reviewerUserData feeds reviewer_user.tmpl.
+type reviewerUserData struct {
+	Cards      []reviewCard
+	Beat       string
+	SceneTitle string
+	Text       string
+}
+
+// reviewCard is a Story Bible entry with its ID, which the Reviewer cites in
+// bible_entry_id.
+type reviewCard struct {
+	ID       string
+	Name     string
+	Category string
+	Summary  string
+	Details  string
+}
+
+func renderReviewerSystem(m domain.ProjectMeta, s domain.ProjectSettings) (string, error) {
+	d := reviewerSystemData{
+		Threshold: strconv.FormatFloat(s.RefineThreshold, 'f', -1, 64),
+		Meta: systemData{
+			Title: strings.TrimSpace(m.Title), Genre: strings.TrimSpace(m.Genre), POV: strings.TrimSpace(m.POV),
+			Tense: strings.TrimSpace(m.Tense), Tone: strings.TrimSpace(m.Tone), StyleGuide: strings.TrimSpace(m.StyleGuide),
+		},
+	}
+	for _, c := range s.ReviewCriteria {
+		d.Criteria = append(d.Criteria, criterionData{
+			Name: escapeAttr(c.Name), Weight: strconv.FormatFloat(c.Weight, 'f', -1, 64),
+		})
+	}
+	return render("reviewer_system.tmpl", d)
+}
+
+func renderReviewerUser(d reviewerUserData) (string, error) {
+	return render("reviewer_user.tmpl", d)
+}
+
+// summarizerData feeds the summarizer templates.
+type summarizerData struct {
+	Chapter      bool
+	ChapterTitle string
+	SceneTitle   string
+	Text         string
+	Scenes       []domain.SceneSummary
+}
+
+func renderSummarizerSystem(chapter bool) (string, error) {
+	return render("summarizer_system.tmpl", summarizerData{Chapter: chapter})
+}
+
+func renderSummarizerScene(d summarizerData) (string, error) {
+	return render("summarizer_scene_user.tmpl", d)
+}
+
+func renderSummarizerChapter(d summarizerData) (string, error) {
+	return render("summarizer_chapter_user.tmpl", d)
+}
+
+// flatten collapses the whitespace of a one-line item (a directive).
+func flatten(s string) string { return strings.Join(strings.Fields(s), " ") }
