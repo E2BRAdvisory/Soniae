@@ -1,6 +1,6 @@
-# Baseline delle prestazioni (M0 e M4)
+# Baseline delle prestazioni (M0, M4 e M4e)
 
-Misure di avvio e memoria su macOS arm64 (Darwin 27.2): la prima (M0) e la seconda (M4), entrambe del 2026-11-28. Servono da riferimento per i milestone successivi. Le sezioni «Metodo» e «Risultati» descrivono M0; M4 è più sotto.
+Misure di avvio e memoria su macOS arm64 (Darwin 27.2): M0 e M4 del 2026-11-28, M4e del 2026-11-30. Servono da riferimento per i milestone successivi. Le sezioni «Metodo» e «Risultati» descrivono M0; M4 è più sotto.
 
 ## Metodo
 
@@ -47,6 +47,20 @@ Altre misure:
 - **RAM a riposo < 120 MB:** rispettata dal solo processo (107–108 MB, in M0 100–114 MB). Il totale con gli helper WebKit (203 MB) no, ma la definizione della metrica resta aperta (vedi sotto).
 - **Rendering dei token < 16 ms:** rispettato in jsdom (massimo 2,84 ms). Va ancora verificato nella WebView nativa.
 - Rispetto a M0 il bundle JS cresce di circa 190 kB, mentre il totale della memoria (203 MB) è più alto di 13–19 MB rispetto ai run 2 e 3 di M0 (184 e 190 MB) e più basso di 7 MB rispetto al run 1 (210 MB).
+
+## Misura M4e
+
+Misurata durante l'E2E di M4e ([verifica](verifica-mvp.md)), con tre avvii e la stessa sonda `SONIAE_STARTUP_PROBE`. Differenze di metodo rispetto a M4: la RSS è letta a circa 5,5 s dal ready (non 4 s) e il tempo wall non è stato misurato. Il rapporto non dice se l'app avesse un progetto aperto: il confronto con M4 non è quindi strettamente omogeneo.
+
+| Run | Ready interno | RSS processo | Con helper WebKit |
+| --- | --- | --- | --- |
+| 1 | 359 ms | 107,7 MiB | 212 MiB |
+| 2 | 228 ms | 108,1 MiB | 202 MiB |
+| 3 | 215 ms | 107,5 MiB | 201 MiB |
+
+- **Avvio a freddo &lt; 600 ms:** rispettato sul ready interno (215–359 ms); senza il wall non è confrontabile con i 553 ms del primo avvio di M4.
+- **RAM a riposo &lt; 120 MB:** il solo processo resta a circa 108 MiB, come in M4 (107–108 MB). Con gli helper WebKit il totale è 201–212 MiB (M4: 203 MB). Le unità sono MiB qui e MB nelle misure precedenti.
+- Il rendering dei token non è stato rimisurato nella WebView.
 
 ## Punto aperto
 

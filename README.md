@@ -2,7 +2,7 @@
 
 Studio editoriale desktop **local-first** per scrivere opere narrative lunghe orchestrando più LLM, locali o cloud con chiavi proprie (BYOK), nei ruoli di **Writer**, **Reviewer** e **Summarizer**.
 
-> Stato: **M4 completata (frontend MVP): l'MVP è utilizzabile.** Crei un progetto `.soniae`, scrivi le scene in un editor Markdown con salvataggio automatico, generi con un modello locale (o OpenAI-compatible) e accetti il testo: la proposta AI arriva in streaming, non tocca mai la tua bozza e diventa una nuova revisione. Albero, Story Bible, Inspector e Model Matrix sono nell'interfaccia (la ricerca full-text esiste nel backend, la sua interfaccia arriva con M6); le chiavi API stanno nel keyring di sistema. Non ancora disponibili: Reviewer e Auto-Refine, il diff a blocchi, i provider Anthropic e Gemini (registrabili ma non collegabili). Vedi [la verifica dell'MVP](docs/verifica-mvp.md).
+> Stato: **M4 completata (frontend MVP): l'MVP è utilizzabile. M4e (allineamento ai diagrammi di `Context/`) e M5 (Revisore, Auto-Refine, Sintetizzatore) sono nel codice; l'E2E di M5 con un modello locale è ancora da eseguire.** Crei un progetto `.soniae`, scrivi le scene in un editor Markdown con salvataggio automatico, generi con un modello locale (o OpenAI-compatible) e accetti il testo: la proposta AI arriva in streaming, non tocca mai la tua bozza e diventa una nuova revisione. Albero, Story Bible, Inspector e Model Matrix sono nell'interfaccia (la ricerca full-text esiste nel backend, la sua interfaccia arriva con M6); le chiavi API stanno nel keyring di sistema. Se interrompi una generazione con «Stop», il testo già scritto diventa una proposta parziale. Con «Write + Review» il Revisore giudica il testo (con «Auto-Refine» il Writer riscrive finché il punteggio supera la soglia, al massimo 3 cicli) e «Approva & Aggiorna Rolling Summary» aggiorna i riassunti che alimentano il contesto. Non ancora disponibili: il diff a blocchi, i provider Anthropic e Gemini (registrabili ma non collegabili). Vedi [la verifica dell'MVP](docs/verifica-mvp.md).
 
 ## Requisiti
 
@@ -44,6 +44,16 @@ I test non usano mai LLM reali. Facoltativo, con un Ollama in esecuzione:
 SONIAE_OLLAMA_MODEL=gemma3:1b-it-qat task test-ollama   # SONIAE_OLLAMA_URL, se serve, vale http://localhost:11434/v1 di default
 ```
 
+## Layout della finestra principale
+
+- **Barra in alto:** «Progetto: nome.soniae», le viste (Manoscritto, Story Bible, Progetto), Focus e Model Matrix. «Diff v1/v2» ed «Export» sono visibili ma disabilitati: il tooltip indica la milestone (M6, M9).
+- **Navigator** (a sinistra): atti, capitoli e scene con icona e badge di stato (● OK, ◐ Rev, ○ Bozza) e, sotto, la sezione **Story Bible** con le schede per categoria.
+- **Editor** (al centro): sopra, la barra del beat con «BEAT SCENA a.b», le schede collegate, «Genera»/Stop e «Write + Review» con l'opzione «Auto-Refine».
+- **Inspector** (a destra): beat, stato, schede collegate e revisioni, più il rapporto del Revisore e «Approva & Aggiorna Rolling Summary».
+- **Barra di stato** (in fondo): parole della scena e del libro, modelli del Writer e del Reviewer, «Salvato Xs fa».
+
+Decisione in [ADR 0017](docs/adr/0017-layout-main-studio-wireframe.md) (proposta).
+
 ## Struttura
 
 ```
@@ -54,12 +64,12 @@ internal/store        persistenza SQLite del file .soniae, con migrazioni e FTS5
 internal/appconfig    configurazione dell'app fuori dal progetto (provider, ruoli, progetti recenti)
 internal/keyring      chiavi API nel keyring del sistema
 internal/llm          driver dei provider (OpenAI-compatible), registro dei ruoli, SSE
-internal/engine       pipeline Writer: context packer, prompt, batching degli eventi
+internal/engine       pipeline Writer, Reviewer e Summarizer: context packer, prompt, batching degli eventi, schemi JSON
 frontend/             React 19 + TypeScript + Vite + MUI
 frontend/src/bindings binding generati con "task gen" (non si modificano a mano)
 build/                configurazione e asset di packaging per macOS, Windows e Linux
 docs/adr/             decisioni architetturali
-Context/              specifica e diagramma di riferimento (sola lettura)
+Context/              specifica e diagrammi di riferimento (sola lettura)
 ```
 
 ## Documentazione

@@ -1,6 +1,6 @@
 # Contratto dei servizi Go per il frontend
 
-Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M4**: ProjectService (M1, con `GetOpenProject`), ProviderService (M2), StudioService (M3, solo modalità Writer) e AppService (M4, finestre e uscita) sono reali.
+Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M5**: ProjectService (M1, con `GetOpenProject`), ProviderService (M2), StudioService (M3 Writer; M5 Reviewer, Auto-Refine, Summarizer, `ApproveScene`) e AppService (M4, finestre e uscita) sono reali.
 
 I binding sono generati con `task gen` in `frontend/src/bindings/github.com/efremropelato/soniae/internal/` e non si modificano a mano. Per i tipi e la loro documentazione la fonte è `domain/models.ts` e `services/models.ts` in quella cartella; i commenti vengono dal codice Go.
 
@@ -110,37 +110,49 @@ Suggerimento per la Model Matrix: un select con la voce «Predefinito del provid
 
 ## StudioService
 
-Sorgente: `internal/services/studio_service.go`. Esegue la pipeline di una scena sul progetto aperto. In M3 è disponibile solo la modalità `writer`: il Writer genera il testo a partire dal contesto della scena (sezione «Flusso consigliato») e il risultato è una **nuova revisione** `writer_ai`, non attiva. La bozza e le revisioni dell'autore non vengono mai modificate. Tutti i metodi richiedono un progetto aperto (`no_project_open`).
+Sorgente: `internal/services/studio_service.go`. Esegue la pipeline di una scena sul progetto aperto. Il Writer genera il testo a partire dal contesto della scena (sezione «Flusso consigliato») e il risultato è una **nuova revisione** `writer_ai`, non attiva; nelle modalità con Reviewer ogni passo di riscrittura è una revisione `refine_ai` non attiva. La bozza e le revisioni dell'autore non vengono mai modificate. Tutti i metodi richiedono un progetto aperto (`no_project_open`).
 
 Il servizio tiene **un engine per progetto**: i job spariscono alla chiusura o al cambio di progetto (all'uscita i job in corso sono annullati e attesi).
 
 | Metodo | Parametri | Ritorno | Note |
 | --- | --- | --- | --- |
-| `RunScenePipeline` | `sceneID: string, mode: PipelineMode` | `string` | Ritorna subito il `jobID`; il lavoro prosegue in una goroutine. `mode` vuoto o sconosciuto = `invalid_input`. Con `writer_review` e `auto_refine` risponde `mode_not_available`. Una scena con un job in corso: `scene_busy`. |
+| `RunScenePipeline` | `sceneID: string, mode: PipelineMode` | `string` | Ritorna subito il `jobID`; il lavoro prosegue in una goroutine. `mode` vuoto, sconosciuto o `summarize` = `invalid_input`. Con `writer_review` e `auto_refine` il ruolo Reviewer deve essere configurato (`role_not_configured`, prima che il Writer spenda token). Una scena con un job in corso: `scene_busy`. |
 | `CancelJob` | `jobID: string` | `void` | `not_found` se il job è sconosciuto o dimenticato. Su un job già concluso non fa nulla. |
 | `ListJobs` | nessuno | `JobInfo[] \| null` | I job in corso e gli ultimi 50 conclusi, dal più recente. |
 | `GetJob` | `jobID: string` | `JobInfo` | `not_found` se il job è sconosciuto o dimenticato. |
 | `AcceptMerge` | `sceneID, baseRevisionID, mergedMD: string` | `AcceptMergeResult` | Applica il testo scelto dall'autore ([ADR 0007](adr/0007-diff-merge.md)). |
+| `ApproveScene` | `sceneID, revisionID: string` | `ApproveSceneResult` | Approva la scena e avvia il Summarizer ([ADR 0016](adr/0016-approve-scene-e-summarizer.md)); vedi «`ApproveScene`». |
+| `ListRevisionReviews` | `sceneID: string` | `RevisionReview[] \| null` | I report del Reviewer salvati per le revisioni della scena, dal più recente. `not_found` se la scena non esiste. |
 
-`PipelineMode`: `writer`, `writer_review`, `auto_refine`.
+`PipelineMode`:
+
+- `writer`: solo il Writer.
+- `writer_review`: il Writer, poi un giudizio del Reviewer sul testo prodotto.
+- `auto_refine`: come `writer_review`, ma se `score` è sotto `refineThreshold` il Writer riscrive con le direttive del Reviewer, al massimo `refineMaxLoops` volte (tetto 3), e a ogni giro il Reviewer rigiudica.
+- `summarize`: è la modalità dei job che `ApproveScene` avvia. Compare in `JobInfo.mode`, ma non è accettata da `RunScenePipeline`.
 
 `JobInfo`:
 
 | Campo | Significato |
 | --- | --- |
 | `jobId`, `sceneId`, `mode` | Identificano il job. |
-| `stage` | Fase corrente: `assembling`, `writing`, `completed`. |
+| `stage` | Fase corrente: `assembling`, `writing`, `reviewing`, `refining`, `completed`. Vedi «Sequenza delle fasi». |
+| `iteration` | Il giro di Auto-Refine raggiunto: 0 per la prima bozza, poi 1, 2, 3. Sempre 0 in `writer` e `writer_review`. |
 | `status` | `running`, `completed`, `failed`, `canceled`. |
 | `startedAt`, `finishedAt` | RFC 3339; `finishedAt` è `null` finché il job gira. |
 | `snapshotRevisionId` | La snapshot `human` presa prima della generazione: è la base del diff e il `baseRevisionID` di `AcceptMerge`. Vuoto finché il job non l'ha creata. |
 | `revisionId` | La revisione AI prodotta (non attiva). Vuoto finché non è salvata. |
+| `partial` | `true` se `revisionId` è il testo incompleto di un job annullato o interrotto a metà stream (vedi «Revisione parziale»). `false` per una revisione completa. |
 | `model` | Il modello che ha generato la revisione. |
 | `truncated` | `true` se il modello si è fermato per il limite di token di output: il testo è incompleto. |
 | `errorCode` | Il codice (vedi «Errori») di un job `failed`; vuoto altrimenti. Un job annullato ha `status` `canceled`. |
+| `facts` | I fatti che il Summarizer ha estratto dalla scena approvata (solo nei job `summarize`; `[]` altrimenti). Vedi «`ApproveScene`». |
 
 `AcceptMergeResult`: `{ revision: Revision, draft: Draft }`, cioè la revisione `human` attiva (nuova, oppure quella esistente se il testo è identico) e la bozza che ora contiene il testo accettato. Il backend controlla due cose in una transazione: `baseRevisionID` deve essere ancora la revisione attiva della scena e la bozza deve essere ancora identica al contenuto di quella base. Altrimenti risponde `stale_base` e non cambia nulla.
 
 ### Flusso consigliato per M4c
+
+È il flusso del modo `writer`. Per `writer_review` e `auto_refine` cambia solo il passo 3: seguire anche `soniae:reviewer:report` e le fasi di «Sequenza delle fasi». A `completed` le proposte sono una o più revisioni non attive (`revisionId` indica l'ultima; `ListRevisionReviews` dà i report).
 
 1. Completare l'autosave in corso (`SaveDraft`) e bloccare la bozza nell'editor: il blocco è solo del frontend, il backend non lo impone (`SaveDraft` resta permesso durante il job).
 2. `RunScenePipeline(sceneID, "writer")` restituisce il `jobID`.
@@ -149,12 +161,67 @@ Il servizio tiene **un engine per progetto**: i job spariscono alla chiusura o a
 5. Se l'autore accetta: `AcceptMerge(sceneID, snapshotRevisionId, testo)`. Il diff a blocchi arriva in M6: in M4c si accetta in blocco passando il testo AI come `mergedMD`. Con la risposta, sostituire la bozza e la `draftVersion` conservate con `draft`. Se scarta: non c'è nulla da annullare, la revisione AI resta nello storico.
 6. Con `stale_base` la scena è cambiata dopo la snapshot: ricaricarla con `GetScene` e far rivedere all'autore.
 
-Un job fallito o annullato non lascia revisioni AI (la snapshot `human` può esistere già: la prende `SnapshotScene`, senza duplicati se la bozza non è cambiata).
+### Revisione parziale ([ADR 0015](adr/0015-macchina-stati-scena-partial-draft.md))
+
+Se il job è annullato con `CancelJob` o lo stream fallisce a metà, e il Writer aveva già prodotto del testo, quel testo è salvato come revisione `writer_ai` **non attiva**: `JobInfo.revisionId` la indica e `JobInfo.partial` è `true`. Il job resta `canceled` o `failed` (con `errorCode`); il segno «parziale» esiste solo in `JobInfo`, in memoria, e non ha una colonna nel progetto.
+
+- Se non era arrivato testo, non si salva niente: `revisionId` è vuoto e `partial` è `false`.
+- Se la scena è stata eliminata nel frattempo, il testo parziale è scartato.
+- La UI lo mostra come proposta («Accetta proposta parziale» o «Scarta»): `GetRevision(revisionId)` per il testo e `AcceptMerge(sceneID, snapshotRevisionId, testo)` per accettarlo, come per una proposta completa. `ListJobs` permette di ripristinarla dopo un ricaricamento.
+- Il testo parziale non sovrascrive mai la bozza: resta comunque nella cronologia delle revisioni.
+
+Un job fallito o annullato **senza** testo non lascia revisioni AI (la snapshot `human` può esistere già: la prende `SnapshotScene`, senza duplicati se la bozza non è cambiata).
+
+### Sequenza delle fasi
+
+| Modo | Eventi `soniae:pipeline:stage` (`stage`, `iteration`) |
+| --- | --- |
+| `writer` | `assembling` 0, `writing` 0, `completed` |
+| `writer_review` | `assembling` 0, `writing` 0, `reviewing` 0, `completed` |
+| `auto_refine` | `assembling` 0, `writing` 0, `reviewing` 0, poi per ogni giro `refining` n, `reviewing` n (n = 1…`refineMaxLoops`), infine `completed` |
+| `summarize` | `assembling` 0, `completed` |
+
+Dopo ogni `reviewing` arriva `soniae:reviewer:report` con il report di quel giro. Il giro successivo parte solo se `score` è sotto `refineThreshold` e il numero di giri è sotto `refineMaxLoops`. In `writing` e `refining` arrivano i `soniae:writer:chunk`; in `reviewing` no, perché il Reviewer risponde con JSON. Ogni fase `refining` riscrive il testo da capo: chi accumula i `delta` deve **azzerare il buffer** a ogni `refining`, perché i chunk successivi sono la nuova proposta (la precedente resta come revisione).
+
+Il backend porta lo stato della scena da solo ([ADR 0015](adr/0015-macchina-stati-scena-partial-draft.md)): `in_review` all'inizio del primo `reviewing`, `needs_revision` a fine job se è stata prodotta una revisione, anche se il job fallisce o è annullato. Dopo gli eventi `stage` conviene ricaricare l'albero.
+
+Il report di ogni giro è legato alla revisione che ha giudicato: `ListRevisionReviews` lo restituisce dopo un ricaricamento. Se il Reviewer fallisce (`review_invalid_json` e simili), la revisione del Writer resta salvata, come proposta senza report.
+
+### `ApproveScene` ([ADR 0016](adr/0016-approve-scene-e-summarizer.md))
+
+`ApproveScene(sceneID, revisionID)` approva la scena: lo stato diventa `approved`, il testo si congela come revisione `human` attiva (senza duplicati, ADR 0004) e parte in background un job Summarizer. Risponde subito con `ApproveSceneResult`: `{ node, revision, summaryJobId }`.
+
+- `revisionID` è la revisione attiva che l'interfaccia mostrava (`""` se la scena non ne ha). Se nel frattempo è cambiata: `stale_base`, niente cambia. Se sulla scena gira un job: `scene_busy`. Scena inesistente: `not_found`.
+- Il job `summarize` ha solo la fase `assembling` e finisce con `soniae:pipeline:stage` `completed` o con `soniae:pipeline:error`. Si può annullare con `CancelJob(summaryJobId)`.
+- Scrive il riassunto della scena e rigenera quello del capitolo ([ADR 0008](adr/0008-rolling-summary.md)). I `facts` arrivano solo in `GetJob(summaryJobId).facts`: non sono salvati nel progetto né finiscono nella Story Bible.
+- L'approvazione **non dipende** dal Summarizer: se il job fallisce (`summary_invalid_json`, `context_overflow`, `role_not_configured`, errori del provider) la scena resta `approved`, senza riassunto.
+- Una scena che esce da `approved` (anche per una nuova generazione) perde il riassunto suo e del capitolo.
+- `UpdateNode` con `status` `approved` esiste ancora e crea la snapshot, ma non avvia il Summarizer.
+
+### `ListRevisionReviews`
+
+Restituisce `RevisionReview[]`: `{ id, revisionId, jobId, score, report, createdAt }`, dal più recente. Una revisione può avere più report (uno per job). I report si salvano in `revision_reviews` e non modificano mai la revisione.
 
 Attenzione ai tempi:
 
 - Gli eventi di un job possono arrivare **prima** che `RunScenePipeline` restituisca il `jobID` (la goroutine parte subito). Associarli alla scena tramite `sceneId`, oppure bufferizzare gli eventi di `jobId` sconosciuti finché il `jobID` arriva.
 - Quando arriva l'evento finale (`completed` o `error`) il job è già concluso: `GetJob` e un nuovo `RunScenePipeline` sulla stessa scena funzionano subito.
+
+## `ReviewReport`
+
+È il payload `report` di `soniae:reviewer:report` e lo schema JSON a cui è vincolato il Reviewer ([ADR 0014](adr/0014-estensione-review-report.md), proposta). Tipo Go `domain.ReviewReport` (`internal/domain/review.go`), schema in `internal/engine/review_schema.json`. Il Reviewer è attivo dalla M5 nei modi `writer_review` e `auto_refine`. Tutti i campi sono obbligatori, senza proprietà aggiuntive.
+
+| Campo | Tipo | Significato |
+| --- | --- | --- |
+| `score` | numero 1-10 | Punteggio complessivo (`overall_score` nel diagramma `Review-Schema`). Lo usa l'Auto-Refine. |
+| `verdict` | `pass` \| `needs_refine` | Il motore lo ricalcola dal punteggio e dalla soglia: il valore del modello è solo indicativo. |
+| `executive_summary` | testo | Sintesi del giudizio. |
+| `sub_scores` | `{ pacing, dialogue, consistency, show_dont_tell }` | Quattro punteggi 1-10, fissi. I criteri pesati delle impostazioni del progetto restano la rubrica testuale. |
+| `continuity_alerts[]` | `{ severity, bible_entry_id, quote_excerpt, conflict_reason }` | `severity`: `high` o `medium`. `bible_entry_id` è la scheda contraddetta, vuoto se non identificabile. |
+| `style_critiques[]` | `{ category, quote_excerpt, suggestion }` | `category`: `repetition`, `passive`, `pacing`, `show_dont_tell`, `dialogue`. |
+| `rewrite_instructions[]` | testo[] | Direttive per il Writer in Auto-Refine. |
+
+`ReviewReport.Validate()` controlla intervalli ed enum e rifiuta con `invalid_input`. I `quote_excerpt` servono a evidenziare il passo nel testo. Il motore ricalcola `verdict` (`pass` se `score` >= `refineThreshold`) e svuota un `bible_entry_id` che non appartiene alle schede collegate alla scena.
 
 ## AppService
 
@@ -186,9 +253,9 @@ I messaggi non contengono SQL né percorsi completi. Il messaggio di un errore `
 | `invalid_hierarchy` | Nodo in un genitore non valido (atto non alla radice, capitolo fuori da un atto, scena fuori da un capitolo) o spostamento sotto sé stesso o un proprio discendente. |
 | `draft_conflict` | `SaveDraft` con `expectedVersion` diversa dalla `draftVersion` attuale. Anche dalla pipeline: la bozza è cambiata due volte mentre il job partiva (arriva come `soniae:pipeline:error`). |
 | `scene_busy` | `RunScenePipeline` su una scena che ha già un job in corso. |
-| `mode_not_available` | `RunScenePipeline` con `writer_review` o `auto_refine`: in M3 esiste solo `writer`. |
-| `context_overflow` | Il system prompt, il beat e il testo attuale della scena non entrano nel budget del Writer, nemmeno dopo aver tolto il contesto opzionale ([ADR 0009](adr/0009-budget-token.md)). Si rileva prima di chiamare il provider: alzare la finestra di contesto nel profilo o accorciare il testo. Diverso da `context_length`, che è il rifiuto del provider. |
-| `stale_base` | `AcceptMerge` con una base non più attiva o con la bozza cambiata dopo la snapshot. Ricaricare la scena. |
+| `mode_not_available` | Codice riservato: dalla M5 ogni modo valido parte, quindi non viene più restituito. |
+| `context_overflow` | Per il Writer: il system prompt, il beat, il testo attuale e **tutte le schede della Story Bible collegate** alla scena non entrano nel budget del Writer, nemmeno dopo aver tolto riassunti e coda della scena precedente ([ADR 0009](adr/0009-budget-token.md)). Le schede non si tagliano mai. Si rileva prima di chiamare il provider; il messaggio riporta i token occupati dalle schede. Rimedi: scollegare schede, ridurre `maxOutputTokens` (la riserva di output è `maxOutputTokens`, o il 25% della finestra se vale 0) o alzare la finestra di contesto. Reviewer e Summarizer non tagliano mai il prompt: se testo, schede e rubrica non entrano nella finestra del loro modello, lo stesso codice arriva prima della chiamata al provider. Diverso da `context_length`, che è il rifiuto del provider. |
+| `stale_base` | `AcceptMerge` con una base non più attiva o con la bozza cambiata dopo la snapshot; `ApproveScene` con una `revisionID` che non è più la revisione attiva. Ricaricare la scena. |
 | `empty_response` | Il modello ha risposto senza testo. |
 | `shutting_down` | L'app sta chiudendo e non accetta nuovi job. |
 | `no_project_open` | Metodo di progetto senza progetto aperto. |
@@ -200,7 +267,9 @@ I messaggi non contengono SQL né percorsi completi. Il messaggio di un errore `
 | `context_length` | Il prompt supera la finestra di contesto del modello. |
 | `provider_bad_request` | Il provider ha rifiutato la richiesta (altri 4xx). Il messaggio include lo stato HTTP e il testo del provider, senza URL. |
 | `provider_unavailable` | Il provider non risponde o risponde con un errore del server (5xx). |
-| `invalid_json` | Il provider non ha restituito un JSON valido dove era richiesto (per esempio il report del Reviewer). |
+| `invalid_json` | Il provider non ha restituito un JSON valido dove era richiesto, fuori da Reviewer e Summarizer (che hanno i codici seguenti). |
+| `review_invalid_json` | Il Reviewer non ha restituito un report valido nemmeno dopo un secondo tentativo. Per una risposta non JSON il driver ritenta una volta (al massimo 2 chiamate); per un JSON che non supera lo schema ritenta il motore, una volta ([ADR 0014](adr/0014-estensione-review-report.md#retry-del-json-non-valido)). Arriva come `soniae:pipeline:error`; la revisione del Writer è già salvata. Rimedio: un modello più capace o una temperatura più bassa. |
+| `summary_invalid_json` | Come sopra per il Summarizer (job `summarize`): la scena resta approvata, senza riassunto. |
 | `role_not_configured` | Il ruolo non ha provider o modello assegnato nella matrice. |
 | `unsupported_kind` | Provider `anthropic` o `gemini`: il driver non è ancora disponibile (M7). |
 | `keyring_unavailable` | Il keyring di sistema non è utilizzabile (su Linux serve un Secret Service come gnome-keyring o KWallet). Non c'è fallback in chiaro. |
@@ -215,10 +284,10 @@ Dal backend verso React, con nomi e payload fissi (`internal/services/events.go`
 | --- | --- | --- |
 | `soniae:pipeline:stage` | `PipelineStageEvent` `{ jobId, sceneId, stage, iteration }` | A ogni cambio di fase: `assembling`, `writing`, `reviewing`, `refining`, `completed`. |
 | `soniae:writer:chunk` | `WriterChunkEvent` `{ jobId, sceneId, delta, reasoningDelta }` | Testo in streaming del Writer, a lotti ogni 25 ms (mai un evento per token). Accumulare `delta` per `jobId`. |
-| `soniae:reviewer:report` | `ReviewerReportEvent` `{ jobId, sceneId, revisionId, report }` | Report strutturato del Reviewer. |
+| `soniae:reviewer:report` | `ReviewerReportEvent` `{ jobId, sceneId, revisionId, report }` | Report strutturato del Reviewer, uno per ogni fase `reviewing`; `revisionId` è la revisione giudicata. |
 | `soniae:pipeline:error` | `PipelineErrorEvent` `{ jobId, sceneId, code, message }` | Fine anomala del job. Il messaggio non contiene mai chiavi o header di autenticazione. |
 
-Un job annullato con `CancelJob` (o dalla chiusura del progetto) termina con `soniae:pipeline:error` con `code` `"canceled"`: va trattato come chiusura normale, senza avviso di errore. Un job terminato bene chiude con `soniae:pipeline:stage` a `completed`.
+Un job annullato con `CancelJob` (o dalla chiusura del progetto) termina con `soniae:pipeline:error` con `code` `"canceled"`: va trattato come chiusura normale, senza avviso di errore; poi `GetJob(jobId)` dice se c'è una proposta parziale (`partial`, vedi «Revisione parziale»). Un job terminato bene chiude con `soniae:pipeline:stage` a `completed`.
 
 ### Eventi applicativi (M4)
 
@@ -239,7 +308,7 @@ Regole d'uso:
 - Un'azione di menu che cambia progetto salva prima la bozza.
 
 Avvio e ricaricamento della WebView: la Main Studio Window chiama `GetOpenProject` e, se c'è un progetto, `StudioService.ListJobs` per ricostruire i job in corso e le proposte completate non ancora risolte; senza progetto carica i recenti.
-Stato attuale (M3): la pipeline emette `stage` (`assembling`, `writing`, `completed`), `chunk` ed eventualmente `error`. `iteration` vale sempre 0. `soniae:reviewer:report` e le fasi `reviewing` e `refining` non vengono ancora emessi. Gli eventi di un job possono arrivare prima che `RunScenePipeline` restituisca il `jobID` (vedi «StudioService»).
+Stato attuale (M5): la pipeline emette `stage` (con `iteration`, vedi «Sequenza delle fasi»), `chunk`, `reviewer:report` ed eventualmente `error`. Gli eventi di un job possono arrivare prima che `RunScenePipeline` restituisca il `jobID` (vedi «StudioService»).
 
 ## Note sul generatore di binding
 
@@ -249,7 +318,7 @@ Stato attuale (M3): la pipeline emette `stage` (`assembling`, `writing`, `comple
 - **`details` come `RawMessage`**: `BibleEntry.details` e `BibleEntryInput.details` hanno tipo `json.RawMessage`, che il generatore traduce in `any`. Il valore arriva già come oggetto JS; va validato lato UI con un tipo proprio.
 - **Timestamp come stringhe**: tutti i `time.Time` sono stringhe RFC 3339 in UTC. Si convertono con `new Date(s)`.
 - **Puntatori e opzionali**: `string | null` indica un puntatore Go (`parentId`, `baseRevisionId`, i campi di `UpdateNodeInput`); `null` in un input significa «non modificare».
-- **Chiavi in snake_case**: `ReviewReport` e i suoi elementi (`continuity_alerts`, `style_critiques`, `rewrite_instructions`, `bible_entry_id`) usano lo snake_case, perché i tag JSON sono lo schema a cui è vincolato il Reviewer. Gli altri tipi usano il camelCase.
+- **Chiavi in snake_case**: `ReviewReport` e i suoi elementi usano lo snake_case, perché i tag JSON sono lo schema a cui è vincolato il Reviewer (vedi «`ReviewReport`»). Gli altri tipi usano il camelCase.
 - Dopo ogni modifica ai servizi Go: `task gen`. `task check-gen` (incluso in `task ci`) fallisce se i binding committati sono vecchi.
 
 ## Regole d'uso
@@ -267,7 +336,7 @@ Stato attuale (M3): la pipeline emette `stage` (`assembling`, `writing`, `comple
 
 - `SnapshotScene(sceneID)` è «Salva versione». Crea una revisione `human` dalla bozza e la rende attiva. Se la bozza è identica alla revisione attiva restituisce quella, senza crearne una nuova.
 - Prima di salvare una versione, completare l'autosave in corso, altrimenti lo snapshot usa una bozza più vecchia.
-- Portare una scena a `approved` con `UpdateNode` crea la revisione nella stessa transazione, senza duplicati.
+- Portare una scena a `approved` con `UpdateNode` crea la revisione nella stessa transazione, senza duplicati, ma non avvia il Summarizer: per approvare dall'interfaccia si usa `ApproveScene`.
 - Le revisioni sono immutabili: l'interfaccia non ha un «modifica revisione».
 - `AcceptMerge` accetta un testo fuso ([ADR 0007](adr/0007-diff-merge.md)); il diff a blocchi nell'interfaccia non è ancora disponibile (M6).
 
