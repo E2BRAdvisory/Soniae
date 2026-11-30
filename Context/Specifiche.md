@@ -6,7 +6,7 @@
 
 ### Principi Architetturali
 
-![[Architettura.excalidraw]]
+![[schemi/Architettura.excalidraw]]
 
 - **Local-First & Zero-Cloud-Lock-in:** I manoscritti risiedono localmente in file autocontenuti (`.soniae`). Nessun dato viene inviato a server proprietari dell'applicazione; le chiamate partono esclusivamente dal client verso gli endpoint LLM configurati dall'utente.
 
@@ -49,6 +49,8 @@
   2. **Revisore (*Reviewer*):** Analisi critica, verifica di continuità e coerenza stilistica. Parametri:`Provider`, `Model`, `Temperature` (default `0.15`), `Thinking/Reasoning Budget`, criteri di valutazione pesati.
 
   3. **Sintetizzatore (*Summarizer*):** Compressione automatica delle scene approvate per alimentare la memoria a lungo termine (*Rolling Summary*).
+
+![[schemi/Flusso.excalidraw]]
 
 ### FR-03: Pipeline Orchestrata Scrittore Revisore
 
