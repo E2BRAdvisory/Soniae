@@ -14,10 +14,14 @@ Ogni ADR ha: tabella con stato, data, requisiti interessati e deviazione dalla s
 | [0006](0006-config-applicativa.md) | Configurazione applicativa e segreti | Accettata |
 | [0007](0007-diff-merge.md) | Diff e merge a blocchi | Accettata (parte backend `AcceptMerge`; diff frontend proposto) |
 | [0008](0008-rolling-summary.md) | Rolling summary | Proposta |
-| [0009](0009-budget-token.md) | Budget dei token | Accettata |
+| [0009](0009-budget-token.md) | Budget dei token | Accettata; [emendamento M4e](0009-budget-token.md#emendamento-m4e) Proposta |
 | [0010](0010-export.md) | Export | Proposta |
 | [0011](0011-contratto-eventi-tipizzato.md) | Contratto eventi tipizzato con `RegisterEvent` | Accettata |
 | [0012](0012-reasoning-e-adattamento-parametri.md) | Reasoning dei modelli e adattamento dei parametri | Accettata |
 | [0013](0013-eventi-applicativi-menu-chiusura.md) | Eventi applicativi, menu nativo e handshake di chiusura | Accettata |
+| [0014](0014-estensione-review-report.md) | Estensione del ReviewReport | Proposta |
+| [0015](0015-macchina-stati-scena-partial-draft.md) | Macchina a stati della scena e PARTIAL_DRAFT | Proposta |
+| [0016](0016-approve-scene-e-summarizer.md) | ApproveScene e Summarizer | Proposta |
+| [0017](0017-layout-main-studio-wireframe.md) | Layout del Main Studio secondo il wireframe | Proposta |
 
 Documenti collegati: [baseline delle prestazioni](../baseline-prestazioni.md), [verifica dell'MVP](../verifica-mvp.md).
