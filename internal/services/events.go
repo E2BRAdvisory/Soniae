@@ -1,8 +1,11 @@
 package services
 
 import (
+	"time"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/efremropelato/soniae/internal/appconfig"
 	"github.com/efremropelato/soniae/internal/domain"
 )
 
@@ -13,6 +16,9 @@ const (
 	EventWriterChunk    = "soniae:writer:chunk"
 	EventReviewerReport = "soniae:reviewer:report"
 	EventPipelineError  = "soniae:pipeline:error"
+	// EventUsage reports one accounted LLM call (ADR 0011), for the live
+	// consumption of the Model Matrix.
+	EventUsage = "soniae:usage"
 
 	// App-level events (M4): window lifecycle, native menu and state shared
 	// by the Main Studio and Model Matrix windows.
@@ -20,6 +26,7 @@ const (
 	EventMenu           = "soniae:menu"
 	EventConfigChanged  = "soniae:config:changed"
 	EventProjectChanged = "soniae:project:changed"
+	EventUIPrefsChanged = "soniae:ui:prefs"
 )
 
 // Menu actions carried by soniae:menu. The "Model Matrix" entry is handled
@@ -30,6 +37,12 @@ const (
 	MenuCloseProject = "close_project"
 	MenuSaveVersion  = "save_version"
 	MenuToggleFocus  = "toggle_focus"
+
+	// View and help entries (ADR 0013).
+	MenuSearch          = "search"
+	MenuToggleNavigator = "toggle_navigator"
+	MenuToggleInspector = "toggle_inspector"
+	MenuShortcuts       = "shortcuts"
 )
 
 // AppFlushEvent is the payload of soniae:app:flush. The frontend must save
@@ -55,6 +68,12 @@ type ProjectChangedEvent struct {
 	Open  bool   `json:"open"`
 	Path  string `json:"path"`
 	Title string `json:"title"`
+}
+
+// UIPrefsChangedEvent is the payload of soniae:ui:prefs, emitted after
+// AppService.SetUIPrefs so every window applies the new preferences.
+type UIPrefsChangedEvent struct {
+	Prefs appconfig.UIPrefs `json:"prefs"`
 }
 
 // PipelineStage is a state of the scene pipeline state machine.
@@ -103,6 +122,24 @@ type PipelineErrorEvent struct {
 	Message string `json:"message"`
 }
 
+// UsageEvent is the payload of soniae:usage, emitted after every LLM call is
+// recorded in llm_usage. It carries counts and timings only, never prompts or
+// keys.
+type UsageEvent struct {
+	JobID            string      `json:"jobId"`
+	SceneID          string      `json:"sceneId"`
+	Role             domain.Role `json:"role"`
+	ProviderID       string      `json:"providerId"`
+	Model            string      `json:"model"`
+	TokensIn         int         `json:"tokensIn"`
+	TokensOut        int         `json:"tokensOut"`
+	TokensCached     int         `json:"tokensCached"`
+	TokensCacheWrite int         `json:"tokensCacheWrite"`
+	TtftMs           int64       `json:"ttftMs"`
+	DurationMs       int64       `json:"durationMs"`
+	At               time.Time   `json:"at"`
+}
+
 func init() {
 	// Registered events get strongly typed TypeScript declarations from the
 	// binding generator.
@@ -110,8 +147,10 @@ func init() {
 	application.RegisterEvent[WriterChunkEvent](EventWriterChunk)
 	application.RegisterEvent[ReviewerReportEvent](EventReviewerReport)
 	application.RegisterEvent[PipelineErrorEvent](EventPipelineError)
+	application.RegisterEvent[UsageEvent](EventUsage)
 	application.RegisterEvent[AppFlushEvent](EventAppFlush)
 	application.RegisterEvent[MenuEvent](EventMenu)
 	application.RegisterEvent[ConfigChangedEvent](EventConfigChanged)
 	application.RegisterEvent[ProjectChangedEvent](EventProjectChanged)
+	application.RegisterEvent[UIPrefsChangedEvent](EventUIPrefsChanged)
 }

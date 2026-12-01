@@ -19,6 +19,8 @@ declare module "@wailsio/runtime" {
             "soniae:pipeline:stage": services$0.PipelineStageEvent;
             "soniae:project:changed": services$0.ProjectChangedEvent;
             "soniae:reviewer:report": services$0.ReviewerReportEvent;
+            "soniae:ui:prefs": services$0.UIPrefsChangedEvent;
+            "soniae:usage": services$0.UsageEvent;
             "soniae:writer:chunk": services$0.WriterChunkEvent;
         }
     }

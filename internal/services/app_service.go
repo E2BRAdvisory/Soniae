@@ -3,6 +3,8 @@ package services
 import (
 	"errors"
 	"sync"
+
+	"github.com/efremropelato/soniae/internal/appconfig"
 )
 
 // windowHost is the native side the app shell drives. The Wails
@@ -90,10 +92,51 @@ func (s *Shell) MenuAction(action string) {
 // AppService exposes the window-level operations to the frontend.
 type AppService struct {
 	shell *Shell
+	cfg   *appconfig.ConfigStore
+}
+
+// AppOption customizes an AppService at construction (public methods become
+// bindings, so dependencies are not set through setters).
+type AppOption func(*AppService)
+
+// WithUIPrefsStore sets the config store that holds the UI preferences.
+func WithUIPrefsStore(cfg *appconfig.ConfigStore) AppOption {
+	return func(a *AppService) { a.cfg = cfg }
 }
 
 // NewAppService returns the service bound to shell.
-func NewAppService(shell *Shell) *AppService { return &AppService{shell: shell} }
+func NewAppService(shell *Shell, opts ...AppOption) *AppService {
+	a := &AppService{shell: shell}
+	for _, o := range opts {
+		o(a)
+	}
+	return a
+}
+
+// GetUIPrefs returns the UI preferences (theme, editor font size and width,
+// typewriter mode); the defaults when none were saved.
+func (a *AppService) GetUIPrefs() appconfig.UIPrefs {
+	if a.cfg == nil {
+		return appconfig.DefaultUIPrefs()
+	}
+	return a.cfg.UIPrefs()
+}
+
+// SetUIPrefs validates and saves the UI preferences (theme system, light or
+// dark; font size 14-24; width 600-1000, otherwise invalid_input) and tells
+// every window with soniae:ui:prefs.
+func (a *AppService) SetUIPrefs(p appconfig.UIPrefs) error {
+	if a.cfg == nil {
+		return toAppError(errors.New("ui preferences store not available"))
+	}
+	if err := a.cfg.SetUIPrefs(p); err != nil {
+		return toAppError(err)
+	}
+	if a.shell.em != nil {
+		a.shell.em.Emit(EventUIPrefsChanged, UIPrefsChangedEvent{Prefs: p})
+	}
+	return nil
+}
 
 // OpenModelMatrix opens the Model Matrix window (a second native window at
 // /#/matrix) or brings it to the front when it already exists. Closing it

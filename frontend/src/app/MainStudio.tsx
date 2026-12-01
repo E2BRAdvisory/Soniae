@@ -5,7 +5,11 @@ import { ProjectView } from "../features/project/ProjectView";
 import { EditorPane } from "../features/editor/EditorPane";
 import { StatusBar } from "../features/editor/StatusBar";
 import { Inspector } from "../features/inspector/Inspector";
+import { RevisionDialogs } from "../features/inspector/RevisionDialogs";
 import { Navigator } from "../features/navigator/Navigator";
+import { PreferencesDialog } from "../features/preferences/PreferencesDialog";
+import { SearchDialog } from "../features/search/SearchDialog";
+import { ShortcutsDialog } from "../features/shortcuts/ShortcutsDialog";
 import { NewProjectDialog } from "../features/start/NewProjectDialog";
 import { UnsavedDialogs } from "../features/unsaved/UnsavedDialogs";
 import { ProjectErrorAlert, StartScreen } from "../features/start/StartScreen";
@@ -16,6 +20,10 @@ import { TopBar } from "./TopBar";
 import { VIEW_TABS } from "./views";
 import { useMainStudioEvents } from "./useMainStudioEvents";
 import { usePipelineEvents } from "./usePipelineEvents";
+import { FocusAnnouncer } from "./FocusAnnouncer";
+import { useFocusMode } from "./focusMode";
+import { SkipLink } from "./SkipLink";
+import { useGlobalShortcuts } from "./useGlobalShortcuts";
 
 const NAVIGATOR_WIDTH = 300;
 const INSPECTOR_WIDTH = 320;
@@ -23,6 +31,7 @@ const INSPECTOR_WIDTH = 320;
 /** Main Studio window: start screen without a project, three panels with one. */
 export function MainStudio() {
   useMainStudioEvents();
+  useGlobalShortcuts();
   const booted = useProjectStore((s) => s.booted);
   const project = useProjectStore((s) => s.project);
   const generation = useProjectStore((s) => s.generation);
@@ -34,6 +43,7 @@ export function MainStudio() {
 
   return (
     <>
+      {project && <SkipLink />}
       {error && !pendingCreate && (
         <Box
           sx={{
@@ -51,6 +61,8 @@ export function MainStudio() {
       {project ? <Workspace key={generation} /> : <StartScreen />}
       <NewProjectDialog />
       <UnsavedDialogs />
+      <ShortcutsDialog />
+      <PreferencesDialog />
     </>
   );
 }
@@ -64,6 +76,7 @@ function Workspace() {
   const inspectorOpen = useUiStore((s) => s.inspectorOpen) && !focusMode && manuscript;
   const loadBible = useBibleStore((s) => s.load);
   usePipelineEvents();
+  useFocusMode();
 
   // The workspace is remounted for every project (key=generation): this loads the
   // entries of the new project; the Inspector tags need them in every view.
@@ -73,7 +86,10 @@ function Workspace() {
 
   return (
     <Box sx={{ height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
-      <TopBar />
+      {/* Focus mode hides the bars but keeps them mounted: their state and timers survive. */}
+      <Box hidden={focusMode} sx={{ display: focusMode ? "none" : "block" }}>
+        <TopBar />
+      </Box>
       <Box
         sx={{
           flex: 1,
@@ -100,10 +116,18 @@ function Workspace() {
         </Box>
         <Box
           component="main"
+          id="main-content"
+          tabIndex={-1}
           aria-label={
             manuscript ? "Editor" : (VIEW_TABS.find((t) => t.value === view)?.label ?? "Editor")
           }
-          sx={{ gridColumn: 2, minWidth: 0, minHeight: 0, bgcolor: "background.paper" }}
+          sx={{
+            gridColumn: 2,
+            minWidth: 0,
+            minHeight: 0,
+            bgcolor: "background.paper",
+            outline: "none",
+          }}
         >
           <ViewPanel view="manuscript" active={manuscript}>
             <EditorPane />
@@ -135,7 +159,12 @@ function Workspace() {
           <Inspector />
         </Box>
       </Box>
-      <StatusBar />
+      <Box hidden={focusMode} sx={{ display: focusMode ? "none" : "block" }}>
+        <StatusBar />
+      </Box>
+      <FocusAnnouncer />
+      <SearchDialog />
+      <RevisionDialogs />
     </Box>
   );
 }

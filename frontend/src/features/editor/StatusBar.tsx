@@ -28,7 +28,7 @@ function SaveIndicator() {
   }, [ticking, savedAt]);
   if (!sceneId || status !== "saved") return null;
   return (
-    <Typography variant="caption" color="text.secondary" aria-label="Ultimo salvataggio">
+    <Typography variant="caption" color="text.secondary">
       {savedAt !== null ? `Salvato ${savedAgo(now - savedAt)}` : "Salvato"}
     </Typography>
   );
@@ -81,18 +81,17 @@ export function StatusBar() {
       }}
     >
       {sceneId && (
-        <Typography variant="caption" color="text.secondary" aria-label="Statistiche del testo">
+        <Typography variant="caption" color="text.secondary">
           {nf.format(words)} parole · {nf.format(chars)} battute · lettura{" "}
           {minutes > 0 ? `~${minutes} min` : "–"}
         </Typography>
       )}
-      <Typography variant="caption" color="text.secondary" aria-label="Parole del libro">
+      <Typography variant="caption" color="text.secondary">
         Libro: {nf.format(book)} parole
       </Typography>
       <Typography
         variant="caption"
         color={matrixError && !matrix ? "error" : "text.secondary"}
-        aria-label="Modelli dei ruoli"
         sx={{ flex: 1, minWidth: 0 }}
       >
         {matrix

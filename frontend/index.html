@@ -8,16 +8,28 @@
     <link rel="icon" href="data:," />
     <style>
       /* Avoid a flash of the wrong theme before the app mounts. Keep in sync
-         with src/app/theme.ts (light #faf8f4, MUI dark #121212). */
+         with src/app/theme.ts (light #faf8f4, dark #121212). The script below copies the mode
+         MUI cached on the last run (light, dark or system) to data-mode. */
       html {
         background-color: #faf8f4;
       }
       @media (prefers-color-scheme: dark) {
-        html {
+        html:not([data-mode="light"]) {
           background-color: #121212;
         }
       }
+      html[data-mode="dark"] {
+        background-color: #121212;
+      }
     </style>
+    <script>
+      try {
+        var mode = localStorage.getItem("soniae-mode");
+        if (mode === "light" || mode === "dark") document.documentElement.dataset.mode = mode;
+      } catch (e) {
+        /* storage unavailable: the system preference applies */
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

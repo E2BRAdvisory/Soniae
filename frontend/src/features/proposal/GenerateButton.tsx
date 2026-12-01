@@ -1,19 +1,10 @@
 import { useId } from "react";
 import { Box, Button, Tooltip } from "@mui/material";
+import { visuallyHidden } from "../../lib/a11y";
+import { ariaKeyShortcuts, withShortcut } from "../../lib/shortcuts";
 import { useSceneStore } from "../../stores/sceneStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useGenerateBlocker } from "./useGenerateBlocker";
-
-const visuallyHidden = {
-  position: "absolute",
-  width: 1,
-  height: 1,
-  overflow: "hidden",
-  clip: "rect(0 0 0 0)",
-  whiteSpace: "nowrap",
-} as const;
-
-const GENERATE_HINT = "Genera la scena con il Writer (Ctrl/Cmd+Invio).";
 
 /** «Genera» / «Rigenera», or «Stop» while the job of the open scene runs. */
 export function GenerateButton({ fullWidth = false }: { fullWidth?: boolean }) {
@@ -40,7 +31,7 @@ export function GenerateButton({ fullWidth = false }: { fullWidth?: boolean }) {
   }
   const again = job?.status === "failed" || job?.status === "canceled" || job?.staleBase;
   return (
-    <Tooltip title={blocker ?? GENERATE_HINT}>
+    <Tooltip title={blocker ?? withShortcut("Genera la scena con il Writer", "generate")}>
       <Box component="span" sx={{ display: fullWidth ? "block" : "inline-flex" }}>
         <Button
           size="small"
@@ -48,7 +39,7 @@ export function GenerateButton({ fullWidth = false }: { fullWidth?: boolean }) {
           fullWidth={fullWidth}
           disabled={blocker !== null}
           aria-describedby={blocker ? descId : undefined}
-          aria-keyshortcuts="Control+Enter Meta+Enter"
+          aria-keyshortcuts={ariaKeyShortcuts("generate")}
           onClick={() => void generate()}
         >
           {again ? "Rigenera" : "Genera"}

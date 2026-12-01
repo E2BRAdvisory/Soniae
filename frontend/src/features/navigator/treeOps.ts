@@ -29,6 +29,16 @@ export function findNode(tree: TreeNode[], id: string): TreeNode | null {
   return null;
 }
 
+/** Ids of the ancestors of a node, from the act down to its parent; null when the node is not in the tree. */
+export function ancestorIds(tree: TreeNode[], id: string): string[] | null {
+  for (const n of tree) {
+    if (n.id === id) return [];
+    const inner = ancestorIds(n.children ?? [], id);
+    if (inner) return [n.id, ...inner];
+  }
+  return null;
+}
+
 /** Siblings of a node (the root list for acts) and its index among them. */
 export function siblingsOf(
   tree: TreeNode[],

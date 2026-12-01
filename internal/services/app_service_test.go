@@ -36,21 +36,74 @@ func TestShellMenuActions(t *testing.T) {
 	sh.setHost(host)
 
 	// Frontend actions are forwarded after raising the main window.
-	for _, a := range []string{MenuNewProject, MenuOpenProject, MenuCloseProject, MenuSaveVersion, MenuToggleFocus} {
+	for _, a := range []string{
+		MenuNewProject, MenuOpenProject, MenuCloseProject, MenuSaveVersion, MenuToggleFocus,
+		MenuSearch, MenuToggleNavigator, MenuToggleInspector, MenuShortcuts,
+	} {
 		sh.MenuAction(a)
 	}
 	evs := em.snapshot()
-	if len(evs) != 5 || host.focus != 5 || host.matrix != 0 {
+	if len(evs) != 9 || host.focus != 9 || host.matrix != 0 {
 		t.Fatalf("events = %v, focus = %d, matrix = %d", evs, host.focus, host.matrix)
 	}
-	if evs[0].name != EventMenu || evs[0].data.(MenuEvent).Action != "new_project" || evs[4].data.(MenuEvent).Action != "toggle_focus" {
+	if evs[0].name != EventMenu || evs[0].data.(MenuEvent).Action != "new_project" || evs[4].data.(MenuEvent).Action != "toggle_focus" ||
+		evs[5].data.(MenuEvent).Action != "search" || evs[8].data.(MenuEvent).Action != "shortcuts" {
 		t.Errorf("events = %v", evs)
 	}
 
 	// The Model Matrix entry is handled by Go and emits nothing.
 	sh.MenuAction(menuOpenMatrix)
-	if host.matrix != 1 || len(em.snapshot()) != 5 {
+	if host.matrix != 1 || len(em.snapshot()) != 9 {
 		t.Errorf("matrix = %d, events = %d", host.matrix, len(em.snapshot()))
+	}
+}
+
+func TestResolveDark(t *testing.T) {
+	cases := []struct {
+		theme  string
+		system bool
+		want   bool
+	}{
+		{"system", true, true}, {"system", false, false}, {"dark", false, true}, {"light", true, false}, {"", true, true},
+	}
+	for _, c := range cases {
+		if got := ResolveDark(c.theme, c.system); got != c.want {
+			t.Errorf("ResolveDark(%q, %v) = %v", c.theme, c.system, got)
+		}
+	}
+}
+
+func TestAppServiceUIPrefs(t *testing.T) {
+	em := &fakeEmitter{}
+	sh := NewShell(NewProjectService(WithConfigDir(t.TempDir())), em)
+	dir := t.TempDir()
+	cfg, err := appconfig.NewConfigStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewAppService(sh, WithUIPrefsStore(cfg))
+	if got := a.GetUIPrefs(); got != appconfig.DefaultUIPrefs() {
+		t.Fatalf("defaults expected: %+v", got)
+	}
+	err = a.SetUIPrefs(appconfig.UIPrefs{Theme: "neon", EditorFontSize: 17, EditorWidth: 760})
+	wantCode(t, err, CodeInvalidInput)
+	if len(em.snapshot()) != 0 {
+		t.Fatal("a rejected change must not emit")
+	}
+	want := appconfig.UIPrefs{Theme: appconfig.ThemeDark, EditorFontSize: 20, EditorWidth: 900, Typewriter: true}
+	if err := a.SetUIPrefs(want); err != nil {
+		t.Fatal(err)
+	}
+	evs := em.snapshot()
+	if len(evs) != 1 || evs[0].name != EventUIPrefsChanged || evs[0].data.(UIPrefsChangedEvent).Prefs != want {
+		t.Fatalf("events = %v", evs)
+	}
+	if got := a.GetUIPrefs(); got != want {
+		t.Errorf("GetUIPrefs = %+v", got)
+	}
+	// Without a store the service still answers with the defaults.
+	if got := NewAppService(sh).GetUIPrefs(); got != appconfig.DefaultUIPrefs() {
+		t.Errorf("no store: %+v", got)
 	}
 }
 
@@ -111,10 +164,11 @@ func TestMenuSpec(t *testing.T) {
 	valid := map[string]bool{
 		MenuNewProject: true, MenuOpenProject: true, MenuCloseProject: true,
 		MenuSaveVersion: true, MenuToggleFocus: true, menuOpenMatrix: true,
+		MenuSearch: true, MenuToggleNavigator: true, MenuToggleInspector: true, MenuShortcuts: true,
 	}
 	accels := map[string]string{}
 	seen := map[string]bool{}
-	for _, list := range [][]menuEntry{fileMenuEntries, viewMenuEntries, windowMenuEntries} {
+	for _, list := range [][]menuEntry{fileMenuEntries, viewMenuEntries, windowMenuEntries, helpMenuEntries} {
 		for _, e := range list {
 			if strings.TrimSpace(e.Label) == "" || !valid[e.Action] {
 				t.Errorf("bad entry %+v", e)
@@ -133,9 +187,8 @@ func TestMenuSpec(t *testing.T) {
 			t.Errorf("action %s has no menu entry", a)
 		}
 	}
-	// Cmd/Ctrl+Shift+F belongs to the frontend search.
-	if _, taken := accels["CmdOrCtrl+Shift+F"]; taken {
-		t.Error("CmdOrCtrl+Shift+F is reserved for search")
+	if accels["CmdOrCtrl+Shift+F"] != MenuSearch {
+		t.Error("CmdOrCtrl+Shift+F must open the book search")
 	}
 }
 

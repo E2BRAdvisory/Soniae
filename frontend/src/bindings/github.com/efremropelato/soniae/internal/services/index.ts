@@ -23,6 +23,8 @@ export type {
     AppFlushEvent,
     ApproveSceneResult,
     ConfigChangedEvent,
+    CritiqueTestInput,
+    CritiqueTestResult,
     MenuEvent,
     OpenProjectInfo,
     PingResult,
@@ -31,5 +33,7 @@ export type {
     ProjectChangedEvent,
     RecentProject,
     ReviewerReportEvent,
+    UIPrefsChangedEvent,
+    UsageEvent,
     WriterChunkEvent
 } from "./models.js";

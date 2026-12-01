@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { matchesShortcut } from "../lib/shortcuts";
 import { startPipelineListeners, usePipelineStore } from "../stores/pipelineStore";
 import { useReviewerStore } from "../stores/reviewerStore";
 import { useSceneStore } from "../stores/sceneStore";
@@ -16,8 +17,8 @@ export function usePipelineEvents(): void {
     const offPipeline = startPipelineListeners();
     const offSummary = startSummaryListeners();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
-      if (e.isComposing || useUiStore.getState().view !== "manuscript") return;
+      if (!matchesShortcut(e, "generate")) return;
+      if (useUiStore.getState().view !== "manuscript") return;
       const scene = useSceneStore.getState();
       if (!scene.sceneId) return;
       e.preventDefault();

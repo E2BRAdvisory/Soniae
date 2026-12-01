@@ -7,8 +7,11 @@ export type StudioView = "manuscript" | "bible" | "project";
 interface UiState {
   navigatorOpen: boolean;
   inspectorOpen: boolean;
-  /** Focus mode hides Navigator and Inspector (menu action toggle_focus). */
+  /** Focus mode: only the text (menu action toggle_focus); see app/focusMode.ts for when it is allowed. */
   focusMode: boolean;
+  /** «Preferenze» and «Scorciatoie da tastiera» dialogs. */
+  preferencesOpen: boolean;
+  shortcutsOpen: boolean;
   view: StudioView;
   /** «Write + Review» runs Auto-Refine (the Writer rewrites while the score is under the threshold). */
   autoRefine: boolean;
@@ -19,6 +22,11 @@ interface UiState {
   toggleNavigator: () => void;
   toggleInspector: () => void;
   toggleFocus: () => void;
+  setFocusMode: (on: boolean) => void;
+  openPreferences: () => void;
+  closePreferences: () => void;
+  openShortcuts: () => void;
+  closeShortcuts: () => void;
   setAutoRefine: (on: boolean) => void;
   /** Low-level: use switchView() (app/viewActions) so the scene is saved first. */
   setView: (view: StudioView) => void;
@@ -32,6 +40,8 @@ export const useUiStore = create<UiState>()((set) => ({
   navigatorOpen: true,
   inspectorOpen: true,
   focusMode: false,
+  preferencesOpen: false,
+  shortcutsOpen: false,
   view: "manuscript",
   autoRefine: false,
   visited: INITIAL_VIEWS,
@@ -39,10 +49,21 @@ export const useUiStore = create<UiState>()((set) => ({
   toggleNavigator: () => set((s) => ({ navigatorOpen: !s.navigatorOpen })),
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
   toggleFocus: () => set((s) => ({ focusMode: !s.focusMode })),
+  setFocusMode: (focusMode) => set({ focusMode }),
+  openPreferences: () => set({ preferencesOpen: true }),
+  closePreferences: () => set({ preferencesOpen: false }),
+  openShortcuts: () => set({ shortcutsOpen: true }),
+  closeShortcuts: () => set({ shortcutsOpen: false }),
   setAutoRefine: (autoRefine) => set({ autoRefine }),
   setView: (view) =>
     set((s) => ({ view, viewError: null, visited: { ...s.visited, [view]: true } })),
   setViewError: (viewError) => set({ viewError }),
   reset: () =>
-    set({ view: "manuscript", visited: INITIAL_VIEWS, viewError: null, autoRefine: false }),
+    set({
+      view: "manuscript",
+      visited: INITIAL_VIEWS,
+      viewError: null,
+      autoRefine: false,
+      focusMode: false,
+    }),
 }));

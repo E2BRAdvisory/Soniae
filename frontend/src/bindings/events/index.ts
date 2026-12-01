@@ -44,6 +44,16 @@ export const SoniaeProjectChanged = "soniae:project:changed";
 export const SoniaeReviewerReport = "soniae:reviewer:report";
 
 /**
+ * Name of the custom event "soniae:ui:prefs".
+ */
+export const SoniaeUiPrefs = "soniae:ui:prefs";
+
+/**
+ * Name of the custom event "soniae:usage".
+ */
+export const SoniaeUsage = "soniae:usage";
+
+/**
  * Name of the custom event "soniae:writer:chunk".
  */
 export const SoniaeWriterChunk = "soniae:writer:chunk";

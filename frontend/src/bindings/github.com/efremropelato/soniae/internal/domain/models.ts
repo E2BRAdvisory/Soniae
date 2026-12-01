@@ -406,6 +406,28 @@ export enum ProviderKind {
 };
 
 /**
+ * ProviderStatus is the result of a reachability check of one provider (Model
+ * Matrix). Error holds a stable code and a message without secrets.
+ */
+export interface ProviderStatus {
+    "providerId": string;
+    "ok": boolean;
+    "latencyMs": number;
+    "modelCount": number;
+
+    /**
+     * ErrorCode is the stable services error code ("" when OK).
+     */
+    "errorCode": string;
+
+    /**
+     * Error is a user-facing message, never containing secrets.
+     */
+    "error": string;
+    "checkedAt": string;
+}
+
+/**
  * ReviewCriterion is a weighted criterion the Reviewer scores.
  */
 export interface ReviewCriterion {
@@ -469,6 +491,12 @@ export interface RevisionSummary {
     "modelUsed": string;
     "wordCount": number;
     "createdAt": string;
+
+    /**
+     * Score is the score of the latest Reviewer report of this revision, nil
+     * when it was never reviewed.
+     */
+    "score": number | null;
 }
 
 /**
@@ -627,6 +655,82 @@ export interface UpdateNodeInput {
     "title": string | null;
     "beatPrompt": string | null;
     "status": SceneStatus | null;
+}
+
+/**
+ * UsageEntry is one stored llm_usage row, as listed by Store.RecentUsage.
+ */
+export interface UsageEntry {
+    "id": string;
+    "jobId": string;
+    "sceneId": string;
+    "role": Role;
+    "providerId": string;
+    "model": string;
+    "tokensIn": number;
+    "tokensOut": number;
+    "tokensCached": number;
+    "tokensCacheWrite": number;
+    "ttftMs": number;
+    "durationMs": number;
+    "createdAt": string;
+}
+
+/**
+ * UsageRecord is one LLM call accounted in llm_usage (TR-05).
+ */
+export interface UsageRecord {
+    "jobId": string;
+    "sceneId": string;
+    "role": Role;
+    "providerId": string;
+    "model": string;
+    "tokensIn": number;
+    "tokensOut": number;
+
+    /**
+     * TokensCached is the part of TokensIn served from a prompt cache.
+     */
+    "tokensCached": number;
+
+    /**
+     * CacheWriteTokens is the part of TokensIn written to a prompt cache.
+     */
+    "cacheWriteTokens": number;
+    "ttftMs": number;
+
+    /**
+     * DurationMs is the duration of the call: from the request to the end of
+     * the stream or of the answer.
+     */
+    "durationMs": number;
+}
+
+/**
+ * UsageTotals is the consumption of one role, provider and model over a
+ * period (Model Matrix, TR-05).
+ */
+export interface UsageTotals {
+    "role": Role;
+    "providerId": string;
+    "model": string;
+    "calls": number;
+    "tokensIn": number;
+    "tokensOut": number;
+
+    /**
+     * TokensCached and TokensCacheWrite are parts of TokensIn.
+     */
+    "tokensCached": number;
+    "tokensCacheWrite": number;
+
+    /**
+     * AvgTTFTMs averages the calls that report a time to first token
+     * (streamed ones); 0 when none does.
+     */
+    "avgTtftMs": number;
+    "avgDurationMs": number;
+    "lastAt": string;
 }
 
 /**

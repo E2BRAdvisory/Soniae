@@ -65,7 +65,7 @@ func main() {
 			application.NewService(services.NewProviderService(cfgStore, secrets, registry,
 				services.WithConfigError(cfgErr), services.WithProviderEmitter(emitter))),
 			application.NewService(studio),
-			application.NewService(services.NewAppService(shell)),
+			application.NewService(services.NewAppService(shell, services.WithUIPrefsStore(cfgStore))),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -94,9 +94,11 @@ func main() {
 	dialogs.Set(app)
 
 	// Env.IsDarkMode needs the platform app, which exists only once Run has
-	// started, so before it the colour is the light one. ApplicationStarted
+	// started, so before it the colour is the light one (unless the theme
+	// preference is explicit). ApplicationStarted
 	// then corrects it for a dark system, and the inline style of
 	// frontend/index.html covers the page itself.
+	theme := cfgStore.UIPrefs().Theme // an explicit light or dark theme wins over the system one
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             services.MainWindowName,
 		Title:            "Soniae",
@@ -104,14 +106,14 @@ func main() {
 		Height:           800,
 		MinWidth:         960,
 		MinHeight:        600,
-		BackgroundColour: services.WindowBackground(app.Env.IsDarkMode()),
+		BackgroundColour: services.WindowBackground(services.ResolveDark(theme, app.Env.IsDarkMode())),
 		URL:              "/",
 	})
 	mainWindow.Store(win)
 	shell.Attach(app)
 	shell.HookMainWindow(win)
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		if app.Env.IsDarkMode() {
+		if services.ResolveDark(theme, app.Env.IsDarkMode()) {
 			win.SetBackgroundColour(services.WindowBackground(true))
 		}
 	})

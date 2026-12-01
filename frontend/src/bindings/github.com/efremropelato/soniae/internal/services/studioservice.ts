@@ -79,6 +79,28 @@ export function ListRevisionReviews(sceneID: string): $CancellablePromise<domain
 }
 
 /**
+ * RecentUsage lists the latest LLM calls of the open project, newest first.
+ * limit defaults to 50 and is capped at 500.
+ */
+export function RecentUsage(limit: number): $CancellablePromise<domain$0.UsageEntry[] | null> {
+    return $Call.ByID(1431887397, limit);
+}
+
+/**
+ * RestoreRevision makes the content of an older revision the current text:
+ * it is appended as a new active human revision (history is never rewritten,
+ * none is created when it equals the active one) and becomes the draft.
+ * expectedActiveID is the active revision the caller saw; stale_base if it
+ * changed. If the draft has autosaved edits not yet saved as a version, they
+ * are first saved as a human revision (so they stay in the history) and the
+ * restore follows it. A scene with a running job is
+ * scene_busy; a revision of another scene is invalid_input.
+ */
+export function RestoreRevision(sceneID: string, revisionID: string, expectedActiveID: string): $CancellablePromise<$models.AcceptMergeResult> {
+    return $Call.ByID(3834341512, sceneID, revisionID, expectedActiveID);
+}
+
+/**
  * RunScenePipeline starts the pipeline of a scene and returns its job ID at
  * once. Progress arrives as soniae:* events. mode is writer (Writer only),
  * writer_review (Writer then Reviewer) or auto_refine (the Writer is called
@@ -88,4 +110,13 @@ export function ListRevisionReviews(sceneID: string): $CancellablePromise<domain
  */
 export function RunScenePipeline(sceneID: string, mode: domain$0.PipelineMode): $CancellablePromise<string> {
     return $Call.ByID(2059347928, sceneID, mode);
+}
+
+/**
+ * UsageSummary totals the LLM consumption of the open project per role,
+ * provider and model for the calls made at or after sinceISO (RFC 3339; empty
+ * means all of them). It feeds the Model Matrix window.
+ */
+export function UsageSummary(sinceISO: string): $CancellablePromise<domain$0.UsageTotals[] | null> {
+    return $Call.ByID(1011300108, sinceISO);
 }

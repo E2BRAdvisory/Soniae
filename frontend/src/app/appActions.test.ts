@@ -22,10 +22,18 @@ import {
 import { EVENTS } from "../lib/events";
 import { useProjectStore } from "../stores/projectStore";
 import { useSceneStore } from "../stores/sceneStore";
+import { useSearchStore } from "../stores/searchStore";
 import { useTreeStore } from "../stores/treeStore";
 import { useUiStore } from "../stores/uiStore";
 import { registerUnsavedForm, resetUnsaved, useUnsavedStore } from "../stores/unsavedStore";
-import { FLUSH_TIMEOUT_MS, handleAppFlush, handleMenuAction } from "./appActions";
+import {
+  ACTION_DEDUPE_MS,
+  FLUSH_TIMEOUT_MS,
+  handleAppFlush,
+  handleMenuAction,
+  resetActionDedupe,
+  runLayoutAction,
+} from "./appActions";
 import { useMainStudioEvents } from "./useMainStudioEvents";
 
 async function openSceneWithText(text: string) {
@@ -38,6 +46,7 @@ async function openSceneWithText(text: string) {
 
 beforeEach(() => {
   resetBackend();
+  resetActionDedupe();
   resetUnsaved();
   useProjectStore.setState({
     project: { path: "/p/a.soniae", title: "A" },
@@ -49,7 +58,14 @@ beforeEach(() => {
   });
   useSceneStore.getState().reset();
   useTreeStore.getState().reset();
-  useUiStore.setState({ focusMode: false });
+  useUiStore.setState({
+    focusMode: false,
+    navigatorOpen: true,
+    inspectorOpen: true,
+    shortcutsOpen: false,
+    view: "manuscript",
+  });
+  useSearchStore.getState().reset();
   ProjectService.SaveDraft.mockImplementation(
     async (i: { sceneId: string; contentMd: string }) => ({
       sceneId: i.sceneId,
@@ -66,11 +82,90 @@ afterEach(() => {
 });
 
 describe("soniae:menu", () => {
-  it("toggle_focus flips the focus mode without touching the backend", async () => {
+  it("toggle_focus flips the focus mode of the open scene without touching the backend", async () => {
+    await openSceneWithText("base");
     await handleMenuAction("toggle_focus");
     expect(useUiStore.getState().focusMode).toBe(true);
     await handleMenuAction("toggle_focus");
     expect(useUiStore.getState().focusMode).toBe(false);
+    expect(ProjectService.SaveDraft).not.toHaveBeenCalled();
+  });
+
+  it("toggle_focus does nothing without a scene or outside the manuscript view, but always leaves Focus", async () => {
+    await handleMenuAction("toggle_focus");
+    expect(useUiStore.getState().focusMode).toBe(false);
+
+    await openSceneWithText("base");
+    useUiStore.getState().setView("bible");
+    await handleMenuAction("toggle_focus");
+    expect(useUiStore.getState().focusMode).toBe(false);
+
+    useUiStore.setState({ focusMode: true });
+    await handleMenuAction("toggle_focus");
+    expect(useUiStore.getState().focusMode).toBe(false);
+  });
+
+  it("the same action from the menu and the keyboard within 150 ms runs once", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000);
+    await openSceneWithText("base");
+    expect(runLayoutAction("toggle_navigator", "keyboard")).toBe(true);
+    await handleMenuAction("toggle_navigator");
+    expect(useUiStore.getState().navigatorOpen).toBe(false);
+
+    // A later press is a new one, from either source.
+    vi.setSystemTime(1_000_000 + ACTION_DEDUPE_MS);
+    await handleMenuAction("toggle_navigator");
+    expect(useUiStore.getState().navigatorOpen).toBe(true);
+    // Two presses of the same source are never merged.
+    vi.setSystemTime(1_000_000 + 2 * ACTION_DEDUPE_MS);
+    runLayoutAction("toggle_navigator", "keyboard");
+    runLayoutAction("toggle_navigator", "keyboard");
+    expect(useUiStore.getState().navigatorOpen).toBe(true);
+    runLayoutAction("toggle_navigator", "keyboard");
+    expect(useUiStore.getState().navigatorOpen).toBe(false);
+  });
+
+  it("runLayoutAction ignores actions it does not own", () => {
+    expect(runLayoutAction("save_version", "menu")).toBe(false);
+  });
+
+  it("toggle_navigator and toggle_inspector flip the panels without saving anything", async () => {
+    await openSceneWithText("modificato");
+    await handleMenuAction("toggle_navigator");
+    expect(useUiStore.getState().navigatorOpen).toBe(false);
+    await handleMenuAction("toggle_inspector");
+    expect(useUiStore.getState().inspectorOpen).toBe(false);
+    await handleMenuAction("toggle_navigator");
+    await handleMenuAction("toggle_inspector");
+    expect(useUiStore.getState().navigatorOpen).toBe(true);
+    expect(useUiStore.getState().inspectorOpen).toBe(true);
+    expect(ProjectService.SaveDraft).not.toHaveBeenCalled();
+  });
+
+  it("search opens the global search (only with a project), without saving", async () => {
+    await openSceneWithText("modificato");
+    await handleMenuAction("search");
+    expect(useSearchStore.getState().open).toBe(true);
+    expect(ProjectService.SaveDraft).not.toHaveBeenCalled();
+
+    useSearchStore.getState().closeDialog();
+    useProjectStore.setState({ project: null });
+    await handleMenuAction("search");
+    expect(useSearchStore.getState().open).toBe(false);
+  });
+
+  it("shortcuts opens the shortcuts dialog, with or without a project, without saving", async () => {
+    await openSceneWithText("modificato");
+    await handleMenuAction("shortcuts");
+    expect(useUiStore.getState().shortcutsOpen).toBe(true);
+    expect(ProjectService.SaveDraft).not.toHaveBeenCalled();
+    expect(useSearchStore.getState().open).toBe(false);
+
+    useUiStore.getState().closeShortcuts();
+    useProjectStore.setState({ project: null });
+    await handleMenuAction("shortcuts");
+    expect(useUiStore.getState().shortcutsOpen).toBe(true);
   });
 
   it("open_project saves the draft first, then asks for the file and opens it", async () => {
@@ -252,8 +347,8 @@ describe("useMainStudioEvents", () => {
     });
     expect(useProjectStore.getState().generation).toBe(0); // same project: no remount
 
-    emit(EVENTS.menu, { action: "toggle_focus" });
-    expect(useUiStore.getState().focusMode).toBe(true);
+    emit(EVENTS.menu, { action: "toggle_navigator" });
+    expect(useUiStore.getState().navigatorOpen).toBe(false);
 
     emit(EVENTS.appFlush, { token: "abc" });
     await vi.waitFor(() => expect(AppService.FlushDone).toHaveBeenCalledWith("abc", true));

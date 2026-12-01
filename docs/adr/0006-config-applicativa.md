@@ -36,12 +36,27 @@ Tutto vive nella cartella `os.UserConfigDir()/Soniae` (`appconfig.DefaultDir`), 
 
 Pacchetto `internal/appconfig` (`config.go`).
 
-- Campi: `version` (oggi `1`, `ConfigVersion`), `providers` (per ciascuno `id`, `name`, `kind`, `baseUrl`) e `roleMatrix` (profilo di Writer, Reviewer e Summarizer, compreso `reasoningEffort`: vedi [ADR 0012](0012-reasoning-e-adattamento-parametri.md)). La chiave API non è mai nel file.
+- Campi: `version` (oggi `1`, `ConfigVersion`), `providers` (per ciascuno `id`, `name`, `kind`, `baseUrl`), `roleMatrix` (profilo di Writer, Reviewer e Summarizer, compreso `reasoningEffort`: vedi [ADR 0012](0012-reasoning-e-adattamento-parametri.md)) e, dal M8, `ui` (preferenze dell'interfaccia, vedi sotto). La chiave API non è mai nel file.
 - Validazione, in lettura e in scrittura: ID univoci e non vuoti, `kind` noto, `baseUrl` assoluto `http` o `https`, ogni ruolo assegnato a un provider esistente (o a nessuno). `ProviderService.SaveProvider` rifiuta inoltre URL con credenziali, query o frammento e toglie la barra finale.
 - Scrittura atomica: file temporaneo, `fsync`, rinomina.
 - Un file mancante dà la configurazione vuota di default.
 - Un file illeggibile, non valido o di una versione sconosciuta viene **reimpostato**: il file è rinominato in `config.json.bad-<timestamp>` (UTC), l'app parte con i default e `Load` restituisce `ErrConfigReset`. `main.go` non si ferma per questo errore: lo passa a `ProviderService` (`WithConfigError`).
 - `ProviderService.GetConfigWarnings` restituisce all'interfaccia un avviso in italiano con il nome del file di backup. È l'unico avviso previsto oggi.
+
+#### Preferenze dell'interfaccia (campo `ui`, M8)
+
+Tipo `appconfig.UIPrefs` (`internal/appconfig/uiprefs.go`), condiviso da tutte le finestre. Non richiede un nuovo `version`: un file scritto prima del M8 non ha il campo e valgono i default.
+
+| Campo | Valori | Default |
+| --- | --- | --- |
+| `theme` | `system`, `light`, `dark` | `system` |
+| `editorFontSize` | 14–24 px | 17 |
+| `editorWidth` | 600–1000 px (larghezza della colonna) | 760 |
+| `typewriter` | booleano: la riga del cursore resta circa a metà altezza | `false` |
+
+- `AppService.GetUIPrefs` restituisce i valori correnti. `AppService.SetUIPrefs` li valida (fuori limiti o tema sconosciuto: `invalid_input`), li salva con la scrittura atomica di `config.json` ed emette `soniae:ui:prefs` ([ADR 0013](0013-eventi-applicativi-menu-chiusura.md)).
+- In lettura un valore non valido (per esempio un `config.json` modificato a mano) è sostituito dal suo default campo per campo: un errore nelle preferenze non fa perdere i provider scritti accanto, e il file non viene reimpostato.
+- Il tema scelto decide anche il colore di sfondo iniziale della finestra principale (`services.ResolveDark`).
 
 ### `recent.json`
 

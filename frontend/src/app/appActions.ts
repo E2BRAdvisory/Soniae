@@ -3,8 +3,10 @@ import { AppService } from "../lib/backend";
 import { MENU_ACTIONS } from "../lib/events";
 import { useProjectStore } from "../stores/projectStore";
 import { useSceneStore } from "../stores/sceneStore";
+import { useSearchStore } from "../stores/searchStore";
 import { dirtyForms, useUnsavedStore } from "../stores/unsavedStore";
 import { useUiStore } from "../stores/uiStore";
+import { toggleFocusMode } from "./focusMode";
 
 /** The backend waits 3 s for FlushDone; answer before that even if saving hangs. */
 export const FLUSH_TIMEOUT_MS = 2500;
@@ -55,13 +57,66 @@ export async function handleAppFlush(token: string): Promise<void> {
   if (reasons.length > 0) useUnsavedStore.getState().showQuit(reasons);
 }
 
-/** soniae:menu: every action saves the pending draft first. */
+/**
+ * On the desktop the native menu catches the accelerator before the webview, but when both
+ * the menu event and the key arrive, the action must run once: the same action from the other
+ * source within this window is the same press.
+ */
+export const ACTION_DEDUPE_MS = 150;
+
+export type ActionSource = "menu" | "keyboard";
+
+const lastRun = new Map<string, { at: number; source: ActionSource }>();
+
+export function resetActionDedupe(): void {
+  lastRun.clear();
+}
+
+const LAYOUT_ACTIONS: ReadonlySet<string> = new Set([
+  MENU_ACTIONS.toggleFocus,
+  MENU_ACTIONS.toggleNavigator,
+  MENU_ACTIONS.toggleInspector,
+  MENU_ACTIONS.search,
+  MENU_ACTIONS.shortcuts,
+]);
+
+/**
+ * Layout, search and help actions: they change no project data, so nothing is saved first.
+ * Shared by the native menu and the keyboard shortcuts (app/useGlobalShortcuts). Returns true
+ * when the action is one of these (even if it did nothing).
+ */
+export function runLayoutAction(action: string, source: ActionSource): boolean {
+  if (!LAYOUT_ACTIONS.has(action)) return false;
+  const now = Date.now();
+  const prev = lastRun.get(action);
+  if (prev && prev.source !== source && now - prev.at < ACTION_DEDUPE_MS) return true;
+  lastRun.set(action, { at: now, source });
+
+  const hasProject = useProjectStore.getState().project !== null;
+  switch (action) {
+    case MENU_ACTIONS.toggleFocus:
+      if (hasProject) toggleFocusMode();
+      break;
+    case MENU_ACTIONS.toggleNavigator:
+      if (hasProject) useUiStore.getState().toggleNavigator();
+      break;
+    case MENU_ACTIONS.toggleInspector:
+      if (hasProject) useUiStore.getState().toggleInspector();
+      break;
+    case MENU_ACTIONS.search:
+      if (hasProject) useSearchStore.getState().openDialog();
+      break;
+    case MENU_ACTIONS.shortcuts:
+      useUiStore.getState().openShortcuts();
+      break;
+  }
+  return true;
+}
+
+/** soniae:menu: every action saves the pending draft first (except the layout ones). */
 export async function handleMenuAction(action: string): Promise<void> {
   const project = useProjectStore.getState();
-  if (action === MENU_ACTIONS.toggleFocus) {
-    useUiStore.getState().toggleFocus();
-    return;
-  }
+  if (runLayoutAction(action, "menu")) return;
   await useSceneStore.getState().flush();
   switch (action) {
     case MENU_ACTIONS.newProject:

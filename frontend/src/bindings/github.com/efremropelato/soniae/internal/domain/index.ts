@@ -29,6 +29,7 @@ export type {
     ProjectMeta,
     ProjectSettings,
     ProviderConfig,
+    ProviderStatus,
     ReviewCriterion,
     ReviewReport,
     Revision,
@@ -42,5 +43,8 @@ export type {
     StyleCritique,
     SubScores,
     TreeNode,
-    UpdateNodeInput
+    UpdateNodeInput,
+    UsageEntry,
+    UsageRecord,
+    UsageTotals
 } from "./models.js";

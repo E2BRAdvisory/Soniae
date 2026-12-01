@@ -3,6 +3,9 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as appconfig$0 from "../appconfig/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as domain$0 from "../domain/models.js";
 
 /**
@@ -51,6 +54,31 @@ export interface ApproveSceneResult {
  * providers, an API key or the role matrix changed. Windows reload them.
  */
 export interface ConfigChangedEvent {
+}
+
+/**
+ * CritiqueTestInput is the input of ProviderService.TestCritique. Text is the
+ * passage to judge; Beat is the scene beat, optional. Role picks the profile
+ * (default reviewer); ProviderID and Model override the profile's provider
+ * and model, and a ProviderID that differs from the profile's needs a Model.
+ */
+export interface CritiqueTestInput {
+    "text": string;
+    "beat": string;
+    "role": domain$0.Role;
+    "providerId": string;
+    "model": string;
+}
+
+/**
+ * CritiqueTestResult is the outcome of a critique prompt test. Nothing of it
+ * is persisted.
+ */
+export interface CritiqueTestResult {
+    "report": domain$0.ReviewReport;
+    "usage": domain$0.UsageRecord;
+    "latencyMs": number;
+    "rawJson": string;
 }
 
 /**
@@ -149,6 +177,34 @@ export interface ReviewerReportEvent {
     "sceneId": string;
     "revisionId": string;
     "report": domain$0.ReviewReport;
+}
+
+/**
+ * UIPrefsChangedEvent is the payload of soniae:ui:prefs, emitted after
+ * AppService.SetUIPrefs so every window applies the new preferences.
+ */
+export interface UIPrefsChangedEvent {
+    "prefs": appconfig$0.UIPrefs;
+}
+
+/**
+ * UsageEvent is the payload of soniae:usage, emitted after every LLM call is
+ * recorded in llm_usage. It carries counts and timings only, never prompts or
+ * keys.
+ */
+export interface UsageEvent {
+    "jobId": string;
+    "sceneId": string;
+    "role": domain$0.Role;
+    "providerId": string;
+    "model": string;
+    "tokensIn": number;
+    "tokensOut": number;
+    "tokensCached": number;
+    "tokensCacheWrite": number;
+    "ttftMs": number;
+    "durationMs": number;
+    "at": string;
 }
 
 /**

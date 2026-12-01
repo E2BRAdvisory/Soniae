@@ -21,9 +21,17 @@ var (
 		{"Chiudi progetto", "", MenuCloseProject},
 		{"Salva versione", "CmdOrCtrl+S", MenuSaveVersion},
 	}
-	// Cmd/Ctrl+Shift+F is the search shortcut of the frontend.
+	// Accelerators avoid the macOS system ones (Cmd+Shift+3/4/5 screenshots)
+	// and the Milkdown commonmark keymap (Mod-Alt-0..6, Mod-Shift-7/8/9,
+	// Mod-Shift-B): Shift+1/Shift+2 and Cmd+/ are free.
 	viewMenuEntries = []menuEntry{
+		{"Cerca nel libro…", "CmdOrCtrl+Shift+F", MenuSearch},
+		{"Mostra o nascondi Navigator", "CmdOrCtrl+Shift+1", MenuToggleNavigator},
+		{"Mostra o nascondi Inspector", "CmdOrCtrl+Shift+2", MenuToggleInspector},
 		{"Modalità Focus", "CmdOrCtrl+Shift+Enter", MenuToggleFocus},
+	}
+	helpMenuEntries = []menuEntry{
+		{"Scorciatoie da tastiera", "CmdOrCtrl+/", MenuShortcuts},
 	}
 	windowMenuEntries = []menuEntry{
 		{"Model Matrix", "CmdOrCtrl+Shift+M", menuOpenMatrix},

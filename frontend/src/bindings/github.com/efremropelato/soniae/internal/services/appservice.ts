@@ -10,6 +10,10 @@
 // @ts-ignore: Unused imports
 import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as appconfig$0 from "../appconfig/models.js";
+
 /**
  * FlushDone answers a soniae:app:flush. token is the one carried by the
  * event; unknown or late tokens are ignored. saved=true means the pending
@@ -19,6 +23,14 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
  */
 export function FlushDone(token: string, saved: boolean): $CancellablePromise<void> {
     return $Call.ByID(953791302, token, saved);
+}
+
+/**
+ * GetUIPrefs returns the UI preferences (theme, editor font size and width,
+ * typewriter mode); the defaults when none were saved.
+ */
+export function GetUIPrefs(): $CancellablePromise<appconfig$0.UIPrefs> {
+    return $Call.ByID(1471345344);
 }
 
 /**
@@ -37,4 +49,13 @@ export function OpenModelMatrix(): $CancellablePromise<void> {
  */
 export function QuitWithoutSaving(): $CancellablePromise<void> {
     return $Call.ByID(1171118231);
+}
+
+/**
+ * SetUIPrefs validates and saves the UI preferences (theme system, light or
+ * dark; font size 14-24; width 600-1000, otherwise invalid_input) and tells
+ * every window with soniae:ui:prefs.
+ */
+export function SetUIPrefs(p: appconfig$0.UIPrefs): $CancellablePromise<void> {
+    return $Call.ByID(1186708356, p);
 }

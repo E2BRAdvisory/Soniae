@@ -13,17 +13,25 @@ import {
 import { AppService } from "../lib/backend";
 import { userMessage } from "../lib/errors";
 import { projectFileName } from "../lib/format";
-import { FocusIcon, ViewSidebarIcon } from "../features/navigator/icons";
+import {
+  FocusIcon,
+  KeyboardIcon,
+  SearchIcon,
+  SettingsIcon,
+  ViewSidebarIcon,
+} from "../features/navigator/icons";
+import { ariaKeyShortcuts, withShortcut } from "../lib/shortcuts";
 import { useProjectStore } from "../stores/projectStore";
+import { useRevisionsStore } from "../stores/revisionsStore";
+import { useSceneStore } from "../stores/sceneStore";
+import { useSearchStore } from "../stores/searchStore";
 import { useUiStore, type StudioView } from "../stores/uiStore";
+import { FOCUS_TOGGLE_ID, toggleFocusMode } from "./focusMode";
 import { VIEW_TABS } from "./views";
 import { switchView } from "./viewActions";
 
 /** Actions shown ahead of their milestone: visible but disabled, the tooltip says when (ADR 0017). */
-const UPCOMING_ACTIONS = [
-  { label: "Diff v1/v2", milestone: "M6" },
-  { label: "Export", milestone: "M9" },
-] as const;
+const UPCOMING_ACTIONS = [{ label: "Export", milestone: "M9" }] as const;
 
 /** Top bar: project file, panel toggles, focus mode and the Model Matrix window. */
 export function TopBar() {
@@ -41,7 +49,16 @@ export function TopBar() {
   const panelsAvailable = view === "manuscript";
   const toggleNavigator = useUiStore((s) => s.toggleNavigator);
   const toggleInspector = useUiStore((s) => s.toggleInspector);
-  const toggleFocus = useUiStore((s) => s.toggleFocus);
+  const openPreferences = useUiStore((s) => s.openPreferences);
+  const openShortcuts = useUiStore((s) => s.openShortcuts);
+  const sceneId = useSceneStore((s) => s.sceneId);
+  const canFocus = view === "manuscript" && sceneId !== null;
+  const revisions = useRevisionsStore((s) => s.items);
+  const revisionsScene = useRevisionsStore((s) => s.sceneId);
+  const openCompare = useRevisionsStore((s) => s.openCompare);
+  const openSearch = useSearchStore((s) => s.openDialog);
+  // Items are newest first: compare the last two versions (the previous against the latest).
+  const canCompare = !!sceneId && revisionsScene === sceneId && revisions.length >= 2;
   const [matrixError, setMatrixError] = useState<string | null>(null);
 
   const openMatrix = async () => {
@@ -56,12 +73,18 @@ export function TopBar() {
   return (
     <Box component="header" sx={{ borderBottom: 1, borderColor: "divider" }}>
       <Stack direction="row" spacing={1} sx={{ alignItems: "center", px: 1.5, py: 0.75 }}>
-        <Tooltip title={navigatorOpen ? "Nascondi Navigator" : "Mostra Navigator"}>
+        <Tooltip
+          title={withShortcut(
+            navigatorOpen ? "Nascondi Navigator" : "Mostra Navigator",
+            "toggleNavigator",
+          )}
+        >
           <span>
             <IconButton
               size="small"
               aria-label={navigatorOpen ? "Nascondi Navigator" : "Mostra Navigator"}
               aria-pressed={navigatorOpen}
+              aria-keyshortcuts={ariaKeyShortcuts("toggleNavigator")}
               disabled={focusMode || !panelsAvailable}
               onClick={toggleNavigator}
             >
@@ -84,6 +107,33 @@ export function TopBar() {
             </Typography>
           )}
         </Stack>
+        <Tooltip title={withShortcut("Cerca nel manoscritto", "search")}>
+          <IconButton
+            size="small"
+            aria-label="Cerca nel manoscritto"
+            aria-keyshortcuts={ariaKeyShortcuts("search")}
+            onClick={openSearch}
+          >
+            <SearchIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Tooltip
+          title={
+            canCompare
+              ? "Confronta le ultime due versioni della scena"
+              : "Apri una scena con almeno due versioni"
+          }
+        >
+          <span>
+            <Button
+              size="small"
+              disabled={!canCompare}
+              onClick={() => openCompare(revisions[1].id, revisions[0].id)}
+            >
+              Diff v1/v2
+            </Button>
+          </span>
+        </Tooltip>
         {UPCOMING_ACTIONS.map((a) => (
           <Tooltip key={a.label} title={`Disponibile con ${a.milestone}`}>
             <span>
@@ -109,27 +159,64 @@ export function TopBar() {
             />
           ))}
         </Tabs>
-        <Button
-          size="small"
-          variant={focusMode ? "contained" : "text"}
-          startIcon={<FocusIcon fontSize="small" />}
-          aria-pressed={focusMode}
-          onClick={toggleFocus}
+        <Tooltip
+          title={
+            canFocus || focusMode
+              ? withShortcut(
+                  focusMode ? "Esci dalla modalità Focus" : "Modalità Focus: solo il testo",
+                  "toggleFocus",
+                )
+              : "Apri una scena per usare la modalità Focus"
+          }
         >
-          {focusMode ? "Esci da Focus" : "Focus"}
-        </Button>
+          <span>
+            <Button
+              id={FOCUS_TOGGLE_ID}
+              size="small"
+              variant={focusMode ? "contained" : "text"}
+              startIcon={<FocusIcon fontSize="small" />}
+              aria-pressed={focusMode}
+              aria-keyshortcuts={ariaKeyShortcuts("toggleFocus")}
+              disabled={!canFocus && !focusMode}
+              onClick={() => toggleFocusMode()}
+            >
+              {focusMode ? "Esci da Focus" : "Focus"}
+            </Button>
+          </span>
+        </Tooltip>
         <Button size="small" variant="outlined" onClick={() => void openMatrix()}>
           Model Matrix
         </Button>
         <Button size="small" disabled={busy} onClick={() => void closeProject()}>
           Chiudi progetto
         </Button>
-        <Tooltip title={inspectorOpen ? "Nascondi Inspector" : "Mostra Inspector"}>
+        <Tooltip title="Preferenze dell'interfaccia">
+          <IconButton size="small" aria-label="Preferenze" onClick={openPreferences}>
+            <SettingsIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Tooltip title={withShortcut("Scorciatoie da tastiera", "shortcuts")}>
+          <IconButton
+            size="small"
+            aria-label="Scorciatoie da tastiera"
+            aria-keyshortcuts={ariaKeyShortcuts("shortcuts")}
+            onClick={openShortcuts}
+          >
+            <KeyboardIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Tooltip
+          title={withShortcut(
+            inspectorOpen ? "Nascondi Inspector" : "Mostra Inspector",
+            "toggleInspector",
+          )}
+        >
           <span>
             <IconButton
               size="small"
               aria-label={inspectorOpen ? "Nascondi Inspector" : "Mostra Inspector"}
               aria-pressed={inspectorOpen}
+              aria-keyshortcuts={ariaKeyShortcuts("toggleInspector")}
               disabled={focusMode || !panelsAvailable}
               onClick={toggleInspector}
               sx={{ transform: "scaleX(-1)" }}

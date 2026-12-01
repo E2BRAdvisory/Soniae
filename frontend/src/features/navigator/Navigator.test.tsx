@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock(
   "../../bindings/github.com/efremropelato/soniae/internal/services",
@@ -125,10 +125,10 @@ describe("rendering", () => {
     expect(
       within(row("scena Scena s3")).getByRole("img", { name: "Approvata" }),
     ).toBeInTheDocument();
-    expect(within(row("scena Scena s1")).getByLabelText("120 parole")).toBeInTheDocument();
+    expect(within(row("scena Scena s1")).getByText("120")).toBeInTheDocument();
     // Containers show the sum of their scenes.
-    expect(within(row("capitolo Capitolo c1")).getByLabelText("150 parole")).toBeInTheDocument();
-    expect(within(row("atto Atto a1")).getByLabelText("155 parole")).toBeInTheDocument();
+    expect(within(row("capitolo Capitolo c1")).getByText("150")).toBeInTheDocument();
+    expect(within(row("atto Atto a1")).getByText("155")).toBeInTheDocument();
   });
 
   it("shows the Needs Revision badge", async () => {
@@ -618,5 +618,52 @@ describe("Story Bible section", () => {
     await userEvent.click(screen.getByRole("button", { name: "Luoghi: 1 scheda" }));
     await waitFor(() => expect(useUiStore.getState().view).toBe("bible"));
     expect(useBibleStore.getState().categoryFilter).toBe(BibleCategory.BibleLocation);
+  });
+});
+
+describe("reveal of the selected scene", () => {
+  let scrollIntoView: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    // jsdom has no scrollIntoView.
+    scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  });
+
+  it("opens the closed act and chapter above a scene opened from outside and scrolls to it", async () => {
+    await renderNavigator();
+    await userEvent.click(screen.getByRole("button", { name: "Comprimi Atto a1" }));
+    expect(queryRow("scena Scena s3")).toBeNull();
+
+    // A search result or any other opener: the Navigator did not select it.
+    rtlAct(() => useSceneStore.setState({ sceneId: "s3" }));
+    await waitFor(() => expect(row("scena Scena s3")).toHaveAttribute("aria-selected", "true"));
+    expect(row("capitolo Capitolo c2")).toHaveAttribute("aria-expanded", "true");
+    expect(row("atto Atto a1")).toHaveAttribute("aria-expanded", "true");
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.contexts[0]).toBe(row("scena Scena s3"));
+  });
+
+  it("does not reopen what the author closes afterwards, not even after a tree refresh", async () => {
+    await renderNavigator();
+    rtlAct(() => useSceneStore.setState({ sceneId: "s3" }));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole("button", { name: "Comprimi Capitolo c2" }));
+    expect(queryRow("scena Scena s3")).toBeNull();
+    rtlAct(() => useTreeStore.setState({ tree: fixture() }));
+    expect(queryRow("scena Scena s3")).toBeNull();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the tree when the scene is not in it yet", async () => {
+    useSceneStore.setState({ sceneId: "s3" });
+    await renderNavigator();
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    expect(row("scena Scena s3")).toBeInTheDocument();
   });
 });

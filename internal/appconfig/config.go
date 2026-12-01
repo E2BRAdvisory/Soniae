@@ -39,11 +39,14 @@ type Config struct {
 	Version    int               `json:"version"`
 	Providers  []ProviderEntry   `json:"providers"`
 	RoleMatrix domain.RoleMatrix `json:"roleMatrix"`
+	// UI holds the interface preferences; absent in files written before M8
+	// (the defaults apply).
+	UI UIPrefs `json:"ui"`
 }
 
 // DefaultConfig returns an empty configuration.
 func DefaultConfig() Config {
-	return Config{Version: ConfigVersion, Providers: []ProviderEntry{}, RoleMatrix: domain.DefaultRoleMatrix()}
+	return Config{Version: ConfigVersion, Providers: []ProviderEntry{}, RoleMatrix: domain.DefaultRoleMatrix(), UI: DefaultUIPrefs()}
 }
 
 func (c Config) clone() Config {
@@ -119,6 +122,7 @@ func Load(dir string) (Config, error) {
 		problem = fmt.Errorf("unsupported version %d", cfg.Version)
 	default:
 		cfg = cfg.clone()
+		cfg.UI = cfg.UI.normalized()
 		problem = cfg.Validate()
 	}
 	if problem == nil {
@@ -139,6 +143,9 @@ func Save(dir string, cfg Config) (err error) {
 	cfg.Version = ConfigVersion
 	cfg = cfg.clone()
 	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("invalid config: %w", err)
+	}
+	if err := cfg.UI.Validate(); err != nil {
 		return fmt.Errorf("invalid config: %w", err)
 	}
 	if err := os.MkdirAll(dir, dirPerm); err != nil {

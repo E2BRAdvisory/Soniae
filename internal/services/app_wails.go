@@ -6,6 +6,8 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"github.com/efremropelato/soniae/internal/appconfig"
 )
 
 // Window names and geometry (TR-05).
@@ -23,6 +25,20 @@ func WindowBackground(dark bool) application.RGBA {
 		return application.NewRGB(18, 18, 18)
 	}
 	return application.NewRGB(250, 248, 244)
+}
+
+// ResolveDark reports whether the window should start dark: the theme chosen
+// in the UI preferences, or the system one for "system" (and any unknown
+// value).
+func ResolveDark(theme string, systemDark bool) bool {
+	switch theme {
+	case appconfig.ThemeDark:
+		return true
+	case appconfig.ThemeLight:
+		return false
+	default:
+		return systemDark
+	}
 }
 
 // Attach connects the shell to the Wails application: it installs the
@@ -146,6 +162,9 @@ func (s *Shell) buildMenu(app *application.App) *application.Menu {
 	win.AddSeparator()
 	win.AddRole(application.Minimise)
 	relabel(win, application.Minimise, "Riduci a icona")
+
+	help := menu.AddSubmenu("Aiuto")
+	s.addEntries(help, helpMenuEntries)
 
 	return menu
 }

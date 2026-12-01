@@ -16,11 +16,15 @@ import type {
   Node,
   ProjectSettings,
   ProviderConfig,
+  ProviderStatus,
   RoleMatrix,
   ReviewReport,
   RoleProfile,
   Scene,
   TreeNode,
+  UsageEntry,
+  UIPrefs,
+  UsageTotals,
 } from "../lib/backend";
 
 export const ProjectService = {
@@ -50,9 +54,12 @@ export const ProjectService = {
   SaveBibleEntry: vi.fn(),
   DeleteBibleEntry: vi.fn(),
   LinkBible: vi.fn(),
+  Search: vi.fn(),
 };
 
 export const AppService = {
+  GetUIPrefs: vi.fn(),
+  SetUIPrefs: vi.fn(),
   FlushDone: vi.fn(),
   QuitWithoutSaving: vi.fn(),
   OpenModelMatrix: vi.fn(),
@@ -66,6 +73,9 @@ export const StudioService = {
   AcceptMerge: vi.fn(),
   ApproveScene: vi.fn(),
   ListRevisionReviews: vi.fn(),
+  RestoreRevision: vi.fn(),
+  UsageSummary: vi.fn(),
+  RecentUsage: vi.fn(),
 };
 
 export const ProviderService = {
@@ -78,6 +88,8 @@ export const ProviderService = {
   GetRoleMatrix: vi.fn(),
   SetRoleMatrix: vi.fn(),
   GetConfigWarnings: vi.fn(),
+  CheckProviders: vi.fn(),
+  TestCritique: vi.fn(),
 };
 
 export const servicesModule = {
@@ -135,16 +147,27 @@ export function resetBackend(): void {
   ProjectService.ListRevisions.mockResolvedValue([]);
   ProjectService.GetProjectSettings.mockResolvedValue(settings());
   ProjectService.LinkBible.mockResolvedValue(undefined);
+  ProjectService.Search.mockResolvedValue([]);
   ProjectService.DeleteBibleEntry.mockResolvedValue(undefined);
   AppService.FlushDone.mockResolvedValue(undefined);
   AppService.QuitWithoutSaving.mockResolvedValue(undefined);
   AppService.OpenModelMatrix.mockResolvedValue(undefined);
+  AppService.GetUIPrefs.mockResolvedValue(uiPrefs());
+  AppService.SetUIPrefs.mockResolvedValue(undefined);
   StudioService.CancelJob.mockResolvedValue(undefined);
   StudioService.ListJobs.mockResolvedValue([]);
   StudioService.ListRevisionReviews.mockResolvedValue([]);
+  StudioService.UsageSummary.mockResolvedValue([]);
+  StudioService.RecentUsage.mockResolvedValue([]);
   ProviderService.ListProviders.mockResolvedValue([]);
   ProviderService.GetRoleMatrix.mockResolvedValue(roleMatrix());
   ProviderService.GetConfigWarnings.mockResolvedValue([]);
+  ProviderService.CheckProviders.mockResolvedValue([]);
+}
+
+/** The default UI preferences of the backend. */
+export function uiPrefs(over: Partial<UIPrefs> = {}): UIPrefs {
+  return { theme: "system", editorFontSize: 17, editorWidth: 760, typewriter: false, ...over };
 }
 
 /** A Reviewer report (ADR 0014): score 6, needs refine, no findings. */
@@ -198,6 +221,55 @@ export function providerConfig(over: Partial<ProviderConfig> & { id: string }): 
     kind: "openai_compatible" as ProviderConfig["kind"],
     baseUrl: "http://localhost:11434/v1",
     hasApiKey: false,
+    ...over,
+  };
+}
+
+export function providerStatus(
+  over: Partial<ProviderStatus> & { providerId: string },
+): ProviderStatus {
+  return {
+    ok: true,
+    latencyMs: 42,
+    modelCount: 3,
+    errorCode: "",
+    error: "",
+    checkedAt: "2026-12-01T09:00:00Z",
+    ...over,
+  };
+}
+
+export function usageTotals(over: Partial<UsageTotals> = {}): UsageTotals {
+  return {
+    role: "writer" as UsageTotals["role"],
+    providerId: "p1",
+    model: "modello-a",
+    calls: 1,
+    tokensIn: 100,
+    tokensOut: 50,
+    tokensCached: 0,
+    tokensCacheWrite: 0,
+    avgTtftMs: 0,
+    avgDurationMs: 0,
+    lastAt: "2026-12-01T09:00:00Z",
+    ...over,
+  };
+}
+
+export function usageEntry(over: Partial<UsageEntry> & { id: string }): UsageEntry {
+  return {
+    jobId: "j1",
+    sceneId: "s1",
+    role: "writer" as UsageEntry["role"],
+    providerId: "p1",
+    model: "modello-a",
+    tokensIn: 100,
+    tokensOut: 50,
+    tokensCached: 0,
+    tokensCacheWrite: 0,
+    ttftMs: 0,
+    durationMs: 0,
+    createdAt: "2026-12-01T09:00:00Z",
     ...over,
   };
 }

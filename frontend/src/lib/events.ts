@@ -12,6 +12,8 @@ import {
   SoniaePipelineStage,
   SoniaeProjectChanged,
   SoniaeReviewerReport,
+  SoniaeUiPrefs,
+  SoniaeUsage,
   SoniaeWriterChunk,
 } from "../bindings/events";
 
@@ -24,6 +26,8 @@ export const EVENTS = {
   menu: SoniaeMenu,
   configChanged: SoniaeConfigChanged,
   projectChanged: SoniaeProjectChanged,
+  uiPrefs: SoniaeUiPrefs,
+  usage: SoniaeUsage,
 } as const;
 
 export type SoniaeEventName = (typeof EVENTS)[keyof typeof EVENTS];
@@ -36,6 +40,8 @@ export type {
   PipelineStageEvent,
   ProjectChangedEvent,
   ReviewerReportEvent,
+  UIPrefsChangedEvent,
+  UsageEvent,
   WriterChunkEvent,
 } from "../bindings/github.com/efremropelato/soniae/internal/services";
 
@@ -50,6 +56,10 @@ export const MENU_ACTIONS = {
   closeProject: "close_project",
   saveVersion: "save_version",
   toggleFocus: "toggle_focus",
+  search: "search",
+  toggleNavigator: "toggle_navigator",
+  toggleInspector: "toggle_inspector",
+  shortcuts: "shortcuts",
 } as const;
 
 export type MenuAction = (typeof MENU_ACTIONS)[keyof typeof MENU_ACTIONS];

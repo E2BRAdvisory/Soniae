@@ -4,15 +4,19 @@
  * This module is loaded lazily (see EditorPane) so Milkdown stays out of the
  * startup bundle.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box } from "@mui/material";
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
 import { editorViewCtx, editorViewOptionsCtx } from "@milkdown/kit/core";
 import { $prose } from "@milkdown/kit/utils";
 import "@milkdown/crepe/theme/common/style.css";
 import { useReviewerStore, type HighlightRequest } from "../../stores/reviewerStore";
-import { registerEditorSource } from "../../stores/sceneStore";
-import { editorSx } from "./editorTheme";
+import { registerEditorSource, useSceneStore } from "../../stores/sceneStore";
+import { useSearchStore } from "../../stores/searchStore";
+import { useUiPrefsStore } from "../../stores/uiPrefsStore";
+import { useUiStore } from "../../stores/uiStore";
+import { editorSx, type EditorLook } from "./editorTheme";
+import { createCurrentBlockPlugin, createTypewriterPlugin } from "./focusPlugins";
 import {
   applyQuoteHighlight,
   clearQuoteHighlight,
@@ -42,6 +46,15 @@ export default function MilkdownEditor({
   const callbacks = useRef({ onChange, onReady });
   const readOnlyRef = useRef(readOnly);
   const [failure, setFailure] = useState<string | null>(null);
+  // Look and Focus change the styles of the host only: the editor is not rebuilt.
+  const fontSize = useUiPrefsStore((s) => s.prefs.editorFontSize);
+  const width = useUiPrefsStore((s) => s.prefs.editorWidth);
+  const typewriter = useUiPrefsStore((s) => s.prefs.typewriter);
+  const focusMode = useUiStore((s) => s.focusMode);
+  const look = useMemo<EditorLook>(
+    () => ({ fontSize, width, typewriter }),
+    [fontSize, width, typewriter],
+  );
 
   useEffect(() => {
     callbacks.current = { onChange, onReady };
@@ -119,6 +132,12 @@ export default function MilkdownEditor({
       onCleared: () => useReviewerStore.getState().clearHighlight(),
     });
     crepe.editor.use($prose(() => highlightPlugin));
+    crepe.editor.use($prose(() => createCurrentBlockPlugin()));
+    crepe.editor.use(
+      $prose(() =>
+        createTypewriterPlugin({ isEnabled: () => useUiPrefsStore.getState().prefs.typewriter }),
+      ),
+    );
 
     crepe
       .create()
@@ -155,6 +174,11 @@ export default function MilkdownEditor({
         unsubscribeHighlight = useReviewerStore.subscribe((s, prev) => {
           if (s.highlight !== prev.highlight) run(s.highlight);
         });
+        // Arriving from a search result: mark the term that was found.
+        const found = useSearchStore
+          .getState()
+          .takePendingHighlight(useSceneStore.getState().sceneId);
+        if (found) useReviewerStore.getState().requestHighlight([found]);
       })
       .catch((err: unknown) => {
         if (!disposed) setFailure(err instanceof Error ? err.message : String(err));
@@ -183,5 +207,11 @@ export default function MilkdownEditor({
       </Alert>
     );
   }
-  return <Box ref={hostRef} sx={editorSx} />;
+  return (
+    <Box
+      ref={hostRef}
+      data-focus-mode={focusMode ? "true" : undefined}
+      sx={(theme) => editorSx(theme, look)}
+    />
+  );
 }

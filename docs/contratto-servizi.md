@@ -1,6 +1,6 @@
 # Contratto dei servizi Go per il frontend
 
-Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M5**: ProjectService (M1, con `GetOpenProject`), ProviderService (M2), StudioService (M3 Writer; M5 Reviewer, Auto-Refine, Summarizer, `ApproveScene`) e AppService (M4, finestre e uscita) sono reali.
+Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M8**: ProjectService (M1, con `GetOpenProject`), ProviderService (M2; M7 `CheckProviders` e `TestCritique`, driver Anthropic e Gemini), StudioService (M3 Writer; M5 Reviewer, Auto-Refine, Summarizer, `ApproveScene`; M6 `RestoreRevision`; M7 consumo) e AppService (M4 finestre e uscita; M8 preferenze dell'interfaccia) sono reali.
 
 I binding sono generati con `task gen` in `frontend/src/bindings/github.com/efremropelato/soniae/internal/` e non si modificano a mano. Per i tipi e la loro documentazione la fonte è `domain/models.ts` e `services/models.ts` in quella cartella; i commenti vengono dal codice Go.
 
@@ -63,7 +63,7 @@ Gerarchia: atti alla radice, capitoli negli atti, scene nei capitoli. Il passagg
 | `GetScene` | `id: string` | `Scene` | Nodo, bozza (`Draft`) e `bibleIds`. |
 | `SaveDraft` | `in: SaveDraftInput` | `Draft` | Autosave con concorrenza ottimistica. Vedi «Regole d'uso». |
 | `SnapshotScene` | `sceneID: string` | `Revision` | «Salva versione»: la bozza diventa una revisione `human` attiva. |
-| `ListRevisions` | `sceneID: string` | `RevisionSummary[] \| null` | Dalla più recente, senza contenuto. |
+| `ListRevisions` | `sceneID: string` | `RevisionSummary[] \| null` | Dalla più recente, senza contenuto. `score` (numero o `null`) è il punteggio dell'ultimo report del Reviewer di quella revisione; `null` se non è mai stata giudicata. |
 | `GetRevision` | `id: string` | `Revision` | Con `contentMd`. |
 
 ### Story Bible e ricerca
@@ -93,20 +93,23 @@ Sorgente: `internal/services/provider_service.go`. Configurazione dei provider e
 | `GetRoleMatrix` | nessuno | `RoleMatrix` |
 | `SetRoleMatrix` | `m: RoleMatrix` | `RoleMatrix` |
 | `GetConfigWarnings` | nessuno | `string[] \| null` |
+| `CheckProviders` | nessuno | `ProviderStatus[] \| null` |
+| `TestCritique` | `in: CritiqueTestInput` | `CritiqueTestResult` |
 
-- `SaveProvider`: `id` vuoto crea (l'ID lo genera il backend), valorizzato aggiorna (`not_found` se non esiste). `hasApiKey` in ingresso è ignorato. Nome, `kind` valido e `baseUrl` sono obbligatori; `baseUrl` deve essere un URL assoluto `http` o `https` senza credenziali, query o frammento (la barra finale è tolta). Si possono salvare anche provider `anthropic` e `gemini`, ma finché i driver non esistono (M7) `DiscoverModels` e `TestConnection` rispondono `unsupported_kind`.
-- `SetAPIKey`: scrive la chiave nel keyring (spazi esterni tolti); una chiave vuota la rimuove. Provider inesistente: `not_found`. Keyring non disponibile: `keyring_unavailable`, senza alcun salvataggio in chiaro. Nel tipo `ProviderConfig` c'è solo `hasApiKey`: la chiave non torna mai al frontend e non va tenuta in uno store Zustand oltre l'invio.
+- `SaveProvider`: `id` vuoto crea (l'ID lo genera il backend), valorizzato aggiorna (`not_found` se non esiste). `hasApiKey` in ingresso è ignorato. Nome, `kind` valido e `baseUrl` sono obbligatori; `baseUrl` deve essere un URL assoluto `http` o `https` senza credenziali, query o frammento (la barra finale è tolta). Si possono salvare anche provider `anthropic` e `gemini`: dal M7 `DiscoverModels` e `TestConnection` funzionano come per gli altri ([ADR 0018](adr/0018-driver-anthropic-gemini-cache-consumo.md)).- `SetAPIKey`: scrive la chiave nel keyring (spazi esterni tolti); una chiave vuota la rimuove. Provider inesistente: `not_found`. Keyring non disponibile: `keyring_unavailable`, senza alcun salvataggio in chiaro. Nel tipo `ProviderConfig` c'è solo `hasApiKey`: la chiave non torna mai al frontend e non va tenuta in uno store Zustand oltre l'invio.
 - `DeleteProvider`: rimuove il provider e la sua chiave; i ruoli che lo usavano restano senza provider né modello. Se il keyring non è disponibile l'eliminazione riesce lo stesso (la chiave rimasta è solo registrata nel log).
 - `DiscoverModels`: interroga l'endpoint (`/models`) con timeout di 20 s. `ModelInfo.contextWindow` è 0 quando la finestra non si può ricavare: l'autore la inserisce a mano ([ADR 0009](adr/0009-budget-token.md)).
 - `TestConnection(providerID, model)`: invia una richiesta minima e misura il tempo al primo token, con timeout di 60 s. Con `model` vuoto usa il modello del primo ruolo assegnato al provider, poi il primo modello scoperto. Un guasto del provider **non** è un errore della promise: arriva in `ConnectionTest.Error` (testo per l'utente) con `ok: false`. La promise è rifiutata solo per input non valido, provider inesistente, tipo non supportato o keyring inutilizzabile.
 - `SetRoleMatrix` forza il campo `role` di ogni profilo al suo slot (`writer`, `reviewer`, `summarizer`) e valida: provider esistente e modello non vuoto quando c'è un provider, `temperature` 0-2, `topP` 0-1, `maxOutputTokens` > 0, `contextWindow` e `reasoningBudget` non negativi, `reasoningEffort` valido. Altrimenti `invalid_input` (`not_found` per un provider sconosciuto).
 - `GetConfigWarnings`: avvisi in italiano sulla configurazione caricata all'avvio. Oggi solo uno: il file era danneggiato ed è stato reimpostato, con il nome del backup `config.json.bad-<timestamp>`. Va chiamato all'avvio e l'elenco mostrato una volta.
+- `CheckProviders`: controlla in parallelo tutti i provider configurati elencandone i modelli (al massimo 4 alla volta, 15 s ciascuno): non spende token. Restituisce uno `ProviderStatus` per provider, nell'ordine della configurazione: `{ providerId, ok, latencyMs, modelCount, errorCode, error, checkedAt }`. Un guasto è nello stato (`errorCode` è un codice della sezione «Errori»), non un errore della promise.
+- `TestCritique`: prova il prompt del Reviewer su un testo, senza progetto né scena. `CritiqueTestInput`: `{ text, beat, role, providerId, model }` (`text` obbligatorio; `role` vuoto vale `reviewer`; `providerId` e `model` sostituiscono quelli del profilo, e un provider diverso richiede `model`). Usa gli stessi template, schema e validazione della pipeline e giudica con la soglia predefinita di Auto-Refine. Risultato `CritiqueTestResult`: `{ report, usage, latencyMs, rawJson }`. Timeout 120 s. Non salva nulla e non conta in `llm_usage`. Un report non valido è `review_invalid_json`; ruolo senza provider o modello, `role_not_configured`.
 
 ### `RoleProfile.reasoningEffort`
 
 Campo del profilo di ogni ruolo ([ADR 0012](adr/0012-reasoning-e-adattamento-parametri.md)). Valori: `""`, `none`, `minimal`, `low`, `medium`, `high`. `""` significa «predefinito del provider» e non invia nulla; se è vuoto si usa `reasoningBudget` per ricavare l'effort.
 
-Suggerimento per la Model Matrix: un select con la voce «Predefinito del provider» (valore `""`) e gli altri cinque valori. Per i modelli locali con thinking (Ollama, LM Studio) consigliare `none`: senza, il ragionamento può consumare tutti i token e la generazione fallisce con `reasoning_exhausted`.
+Suggerimento per la Model Matrix: un select con la voce «Predefinito del provider» (valore `""`) e gli altri cinque valori. Per i modelli locali con thinking (Ollama, LM Studio) consigliare `none`: senza, il ragionamento può consumare tutti i token e la generazione fallisce con `reasoning_exhausted`. Per Anthropic e Gemini il profilo vale anche come budget in token: vedi la sezione finale di [ADR 0012](adr/0012-reasoning-e-adattamento-parametri.md#driver-anthropic-e-gemini-m7). Per Anthropic e Gemini il profilo vale anche come budget in token: vedi la sezione finale di [ADR 0012](adr/0012-reasoning-e-adattamento-parametri.md#driver-anthropic-e-gemini-m7).
 
 ## StudioService
 
@@ -121,8 +124,11 @@ Il servizio tiene **un engine per progetto**: i job spariscono alla chiusura o a
 | `ListJobs` | nessuno | `JobInfo[] \| null` | I job in corso e gli ultimi 50 conclusi, dal più recente. |
 | `GetJob` | `jobID: string` | `JobInfo` | `not_found` se il job è sconosciuto o dimenticato. |
 | `AcceptMerge` | `sceneID, baseRevisionID, mergedMD: string` | `AcceptMergeResult` | Applica il testo scelto dall'autore ([ADR 0007](adr/0007-diff-merge.md)). |
+| `RestoreRevision` | `sceneID, revisionID, expectedActiveID: string` | `AcceptMergeResult` | Ripristina una revisione vecchia come nuova revisione `human` attiva; vedi «`RestoreRevision`». |
 | `ApproveScene` | `sceneID, revisionID: string` | `ApproveSceneResult` | Approva la scena e avvia il Summarizer ([ADR 0016](adr/0016-approve-scene-e-summarizer.md)); vedi «`ApproveScene`». |
 | `ListRevisionReviews` | `sceneID: string` | `RevisionReview[] \| null` | I report del Reviewer salvati per le revisioni della scena, dal più recente. `not_found` se la scena non esiste. |
+| `UsageSummary` | `sinceISO: string` | `UsageTotals[] \| null` | Il consumo di token del progetto aperto, per ruolo, provider e modello, per le chiamate dal momento `sinceISO` (RFC 3339; `""` = tutte). Un valore non RFC 3339 è `invalid_input`. |
+| `RecentUsage` | `limit: number` | `UsageEntry[] \| null` | Le ultime chiamate, dalla più recente. `limit` ≤ 0 vale 50; massimo 500. |
 
 `PipelineMode`:
 
@@ -150,7 +156,7 @@ Il servizio tiene **un engine per progetto**: i job spariscono alla chiusura o a
 
 `AcceptMergeResult`: `{ revision: Revision, draft: Draft }`, cioè la revisione `human` attiva (nuova, oppure quella esistente se il testo è identico) e la bozza che ora contiene il testo accettato. Il backend controlla due cose in una transazione: `baseRevisionID` deve essere ancora la revisione attiva della scena e la bozza deve essere ancora identica al contenuto di quella base. Altrimenti risponde `stale_base` e non cambia nulla.
 
-### Flusso consigliato per M4c
+### Flusso consigliato per M4c e M6
 
 È il flusso del modo `writer`. Per `writer_review` e `auto_refine` cambia solo il passo 3: seguire anche `soniae:reviewer:report` e le fasi di «Sequenza delle fasi». A `completed` le proposte sono una o più revisioni non attive (`revisionId` indica l'ultima; `ListRevisionReviews` dà i report).
 
@@ -158,8 +164,16 @@ Il servizio tiene **un engine per progetto**: i job spariscono alla chiusura o a
 2. `RunScenePipeline(sceneID, "writer")` restituisce il `jobID`.
 3. Seguire gli eventi `soniae:pipeline:stage`, `soniae:writer:chunk` e `soniae:pipeline:error` ([Eventi push](#eventi-push-tr-04)) e mostrare il testo che arriva.
 4. A `stage` `completed`, `GetJob(jobID)` dà `revisionId` e `snapshotRevisionId`. Caricare la revisione con `GetRevision(revisionId)` e mostrarla come «Proposta AI». Se `truncated` è `true`, avvisare l'autore.
-5. Se l'autore accetta: `AcceptMerge(sceneID, snapshotRevisionId, testo)`. Il diff a blocchi arriva in M6: in M4c si accetta in blocco passando il testo AI come `mergedMD`. Con la risposta, sostituire la bozza e la `draftVersion` conservate con `draft`. Se scarta: non c'è nulla da annullare, la revisione AI resta nello storico.
+5. Se l'autore accetta: `AcceptMerge(sceneID, snapshotRevisionId, testo)`. Con «Accetta proposta» `testo` è l'intera proposta; con il diff a blocchi (dalla M6, «Applica selezione») è il testo fuso con i blocchi scelti dall'autore ([ADR 0007](adr/0007-diff-merge.md)). Con la risposta, sostituire la bozza e la `draftVersion` conservate con `draft`. Se scarta: non c'è nulla da annullare, la revisione AI resta nello storico.
 6. Con `stale_base` la scena è cambiata dopo la snapshot: ricaricarla con `GetScene` e far rivedere all'autore.
+
+### `RestoreRevision` ([ADR 0007](adr/0007-diff-merge.md))
+
+`RestoreRevision(sceneID, revisionID, expectedActiveID)` riporta come testo corrente il contenuto di una revisione vecchia, senza riscrivere la storia: lo aggiunge come **nuova** revisione `human` attiva (nessuna riga nuova se è identico all'attiva), la bozza prende lo stesso testo e la ricerca si aggiorna. Risponde con `AcceptMergeResult` `{ revision, draft }`: sostituire la bozza e la `draftVersion` conservate.
+
+- `expectedActiveID` è la revisione attiva che l'interfaccia mostrava (`""` se la scena non ne ha). Se è cambiata: `stale_base`, niente cambia.
+- Se la bozza è diversa dalla revisione attiva (testo autosalvato e mai salvato come versione), viene prima salvata come revisione `human` attiva, nella stessa transazione, così il testo corrente resta nella cronologia; poi si aggiunge il ripristino. Non è un errore.
+- Sulla scena gira un job: `scene_busy`. Revisione di un'altra scena: `invalid_input`; revisione inesistente: `not_found`.
 
 ### Revisione parziale ([ADR 0015](adr/0015-macchina-stati-scena-partial-draft.md))
 
@@ -232,6 +246,8 @@ Sorgente: `internal/services/app_service.go`. Operazioni a livello di finestra; 
 | `OpenModelMatrix` | nessuno | `void` | Apre la finestra Model Matrix (`/#/matrix`) o la porta in primo piano. Chiusa, la finestra è distrutta e la chiamata successiva la ricrea. |
 | `FlushDone` | `token: string, saved: boolean` | `void` | Risposta a `soniae:app:flush`. `saved=true`: l'app può chiudersi. `saved=false`: l'uscita è annullata e l'app resta aperta. Un token sconosciuto o scaduto è ignorato. |
 | `QuitWithoutSaving` | nessuno | `void` | Esce senza un nuovo flush: la scelta «Esci comunque» dopo un salvataggio fallito. Il progetto è comunque chiuso (checkpoint, job annullati). |
+| `GetUIPrefs` | nessuno | `UIPrefs` | Le preferenze dell'interfaccia (`{ theme, editorFontSize, editorWidth, typewriter }`); i default se non salvate ([ADR 0006](adr/0006-config-applicativa.md)). |
+| `SetUIPrefs` | `p: UIPrefs` | `void` | Valida (`theme` `system`, `light` o `dark`; `editorFontSize` 14–24; `editorWidth` 600–1000; altrimenti `invalid_input`), salva in `config.json` ed emette `soniae:ui:prefs` a tutte le finestre. |
 
 ## Errori
 
@@ -252,10 +268,10 @@ I messaggi non contengono SQL né percorsi completi. Il messaggio di un errore `
 | `invalid_input` | Argomenti malformati o fuori range: titolo vuoto, percorso vuoto o con `?`, tipo/stato/categoria sconosciuti, `details` non oggetto JSON, impostazioni fuori range, file di progetto già esistente alla creazione, destinazione della copia già esistente, file che non è un progetto Soniae, `status` su un atto o capitolo, collegare una Bible a un nodo che non è una scena. |
 | `invalid_hierarchy` | Nodo in un genitore non valido (atto non alla radice, capitolo fuori da un atto, scena fuori da un capitolo) o spostamento sotto sé stesso o un proprio discendente. |
 | `draft_conflict` | `SaveDraft` con `expectedVersion` diversa dalla `draftVersion` attuale. Anche dalla pipeline: la bozza è cambiata due volte mentre il job partiva (arriva come `soniae:pipeline:error`). |
-| `scene_busy` | `RunScenePipeline` su una scena che ha già un job in corso. |
+| `scene_busy` | `RunScenePipeline`, `ApproveScene` o `RestoreRevision` su una scena che ha già un job in corso. |
 | `mode_not_available` | Codice riservato: dalla M5 ogni modo valido parte, quindi non viene più restituito. |
 | `context_overflow` | Per il Writer: il system prompt, il beat, il testo attuale e **tutte le schede della Story Bible collegate** alla scena non entrano nel budget del Writer, nemmeno dopo aver tolto riassunti e coda della scena precedente ([ADR 0009](adr/0009-budget-token.md)). Le schede non si tagliano mai. Si rileva prima di chiamare il provider; il messaggio riporta i token occupati dalle schede. Rimedi: scollegare schede, ridurre `maxOutputTokens` (la riserva di output è `maxOutputTokens`, o il 25% della finestra se vale 0) o alzare la finestra di contesto. Reviewer e Summarizer non tagliano mai il prompt: se testo, schede e rubrica non entrano nella finestra del loro modello, lo stesso codice arriva prima della chiamata al provider. Diverso da `context_length`, che è il rifiuto del provider. |
-| `stale_base` | `AcceptMerge` con una base non più attiva o con la bozza cambiata dopo la snapshot; `ApproveScene` con una `revisionID` che non è più la revisione attiva. Ricaricare la scena. |
+| `stale_base` | `AcceptMerge` con una base non più attiva o con la bozza cambiata dopo la snapshot; `ApproveScene` e `RestoreRevision` con un id che non è più la revisione attiva. Ricaricare la scena. |
 | `empty_response` | Il modello ha risposto senza testo. |
 | `shutting_down` | L'app sta chiudendo e non accetta nuovi job. |
 | `no_project_open` | Metodo di progetto senza progetto aperto. |
@@ -271,7 +287,7 @@ I messaggi non contengono SQL né percorsi completi. Il messaggio di un errore `
 | `review_invalid_json` | Il Reviewer non ha restituito un report valido nemmeno dopo un secondo tentativo. Per una risposta non JSON il driver ritenta una volta (al massimo 2 chiamate); per un JSON che non supera lo schema ritenta il motore, una volta ([ADR 0014](adr/0014-estensione-review-report.md#retry-del-json-non-valido)). Arriva come `soniae:pipeline:error`; la revisione del Writer è già salvata. Rimedio: un modello più capace o una temperatura più bassa. |
 | `summary_invalid_json` | Come sopra per il Summarizer (job `summarize`): la scena resta approvata, senza riassunto. |
 | `role_not_configured` | Il ruolo non ha provider o modello assegnato nella matrice. |
-| `unsupported_kind` | Provider `anthropic` o `gemini`: il driver non è ancora disponibile (M7). |
+| `unsupported_kind` | Tipo di provider sconosciuto al registro dei driver. Dal M7 `anthropic` e `gemini` hanno il loro driver e non lo producono più. |
 | `keyring_unavailable` | Il keyring di sistema non è utilizzabile (su Linux serve un Secret Service come gnome-keyring o KWallet). Non c'è fallback in chiaro. |
 | `reasoning_exhausted` | Il modello ha speso tutti i token di output nel ragionamento senza produrre testo: alzare `maxOutputTokens` o impostare `reasoningEffort` a `none`. |
 | `internal` | Qualsiasi altro errore, registrato nei log lato Go. |
@@ -286,6 +302,7 @@ Dal backend verso React, con nomi e payload fissi (`internal/services/events.go`
 | `soniae:writer:chunk` | `WriterChunkEvent` `{ jobId, sceneId, delta, reasoningDelta }` | Testo in streaming del Writer, a lotti ogni 25 ms (mai un evento per token). Accumulare `delta` per `jobId`. |
 | `soniae:reviewer:report` | `ReviewerReportEvent` `{ jobId, sceneId, revisionId, report }` | Report strutturato del Reviewer, uno per ogni fase `reviewing`; `revisionId` è la revisione giudicata. |
 | `soniae:pipeline:error` | `PipelineErrorEvent` `{ jobId, sceneId, code, message }` | Fine anomala del job. Il messaggio non contiene mai chiavi o header di autenticazione. |
+| `soniae:usage` | `UsageEvent` `{ jobId, sceneId, role, providerId, model, tokensIn, tokensOut, tokensCached, tokensCacheWrite, ttftMs, durationMs, at }` | Dopo ogni chiamata a un LLM del motore, anche se salvare il consumo è fallito. Solo conteggi e tempi. `tokensIn` è il prompt intero; `tokensCached` e `tokensCacheWrite` ne sono parti. Lo usa la Model Matrix per il consumo in tempo reale; non lo emette `TestCritique`. |
 
 Un job annullato con `CancelJob` (o dalla chiusura del progetto) termina con `soniae:pipeline:error` con `code` `"canceled"`: va trattato come chiusura normale, senza avviso di errore; poi `GetJob(jobId)` dice se c'è una proposta parziale (`partial`, vedi «Revisione parziale»). Un job terminato bene chiude con `soniae:pipeline:stage` a `completed`.
 
@@ -296,19 +313,20 @@ Dichiarati in `internal/services/events.go` e registrati come gli altri ([ADR 00
 | Evento | Payload | Quando |
 | --- | --- | --- |
 | `soniae:app:flush` | `AppFlushEvent` `{ token }` | L'app sta per chiudersi (chiusura della finestra principale, Cmd+Q, voce «Esci»). Salvare ciò che è in sospeso e rispondere con `AppService.FlushDone(token, saved)` **entro 3 s**: dopo, il backend considera il frontend assente e chiude. |
-| `soniae:menu` | `MenuEvent` `{ action }` | Voce del menu nativo: `new_project`, `open_project`, `close_project`, `save_version`, `toggle_focus`. «Model Matrix» è gestita da Go e non arriva. |
+| `soniae:menu` | `MenuEvent` `{ action }` | Voce del menu nativo: `new_project`, `open_project`, `close_project`, `save_version`, `toggle_focus`, `search`, `toggle_navigator`, `toggle_inspector`, `shortcuts`. «Model Matrix» è gestita da Go e non arriva. Acceleratori: [ADR 0013](adr/0013-eventi-applicativi-menu-chiusura.md#menu-nativo-e-finestre). |
 | `soniae:config:changed` | `ConfigChangedEvent` `{}` | Dopo ogni modifica riuscita di provider, chiavi API o matrice dei ruoli. |
 | `soniae:project:changed` | `ProjectChangedEvent` `{ open, path, title }` | Dopo creazione, apertura, chiusura del progetto e cambio di titolo. `path` e `title` sono vuoti se `open` è `false`. |
+| `soniae:ui:prefs` | `UIPrefsChangedEvent` `{ prefs }` | Dopo `AppService.SetUIPrefs`: ogni finestra applica le nuove preferenze (tema, tipografia dell'editor). |
 
 Regole d'uso:
 
-- Risponde a `soniae:app:flush` **solo** la Main Studio Window, perché è l'unica con l'editor. La Model Matrix non ascolta né `flush` né `menu`: ascolta solo `soniae:config:changed`, per ricaricare provider e ruoli. Una sua risposta anticipata farebbe chiudere l'app prima del salvataggio della bozza.
+- Risponde a `soniae:app:flush` **solo** la Main Studio Window, perché è l'unica con l'editor. La Model Matrix non ascolta né `flush` né `menu`: ascolta `soniae:config:changed` (ricarica provider e ruoli), `soniae:usage` (consumo in tempo reale), `soniae:project:changed` e `soniae:ui:prefs` (tema). Una sua risposta anticipata farebbe chiudere l'app prima del salvataggio della bozza.
 - `saved=true` solo se bozza, beat e moduli sono davvero salvati. Se il salvataggio non riesce, risponde `saved=false` e mostra «Esci comunque» / «Annulla». Non aspettare l'autore: il backend dà solo 3 s (il frontend risponde da sé dopo 2,5 s).
 - Senza un progetto aperto il backend non emette `soniae:app:flush`.
 - Un'azione di menu che cambia progetto salva prima la bozza.
 
 Avvio e ricaricamento della WebView: la Main Studio Window chiama `GetOpenProject` e, se c'è un progetto, `StudioService.ListJobs` per ricostruire i job in corso e le proposte completate non ancora risolte; senza progetto carica i recenti.
-Stato attuale (M5): la pipeline emette `stage` (con `iteration`, vedi «Sequenza delle fasi»), `chunk`, `reviewer:report` ed eventualmente `error`. Gli eventi di un job possono arrivare prima che `RunScenePipeline` restituisca il `jobID` (vedi «StudioService»).
+Stato attuale (M8): la pipeline emette `stage` (con `iteration`, vedi «Sequenza delle fasi»), `chunk`, `reviewer:report`, `usage` ed eventualmente `error`. Gli eventi di un job possono arrivare prima che `RunScenePipeline` restituisca il `jobID` (vedi «StudioService»).
 
 ## Note sul generatore di binding
 
@@ -338,7 +356,7 @@ Stato attuale (M5): la pipeline emette `stage` (con `iteration`, vedi «Sequenza
 - Prima di salvare una versione, completare l'autosave in corso, altrimenti lo snapshot usa una bozza più vecchia.
 - Portare una scena a `approved` con `UpdateNode` crea la revisione nella stessa transazione, senza duplicati, ma non avvia il Summarizer: per approvare dall'interfaccia si usa `ApproveScene`.
 - Le revisioni sono immutabili: l'interfaccia non ha un «modifica revisione».
-- `AcceptMerge` accetta un testo fuso ([ADR 0007](adr/0007-diff-merge.md)); il diff a blocchi nell'interfaccia non è ancora disponibile (M6).
+- `AcceptMerge` accetta un testo fuso ([ADR 0007](adr/0007-diff-merge.md)); l'interfaccia lo costruisce dal diff a blocchi (M6). `RestoreRevision` ripristina una revisione vecchia come nuova revisione.
 
 ### Dialog nativi e progetti recenti
 

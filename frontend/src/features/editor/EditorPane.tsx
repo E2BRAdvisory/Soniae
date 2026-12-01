@@ -13,11 +13,13 @@ import { usePipelineStore } from "../../stores/pipelineStore";
 import { useRevisionsStore } from "../../stores/revisionsStore";
 import { useSceneStore } from "../../stores/sceneStore";
 import { useTreeStore } from "../../stores/treeStore";
+import { useUiStore } from "../../stores/uiStore";
 import { sceneNumber } from "../navigator/treeOps";
 import { ProposalPane } from "../proposal/ProposalPane";
 import { StartNotice } from "../proposal/StartNotice";
 import { ConflictDialog } from "./ConflictDialog";
 import { EditorErrorBoundary } from "./EditorErrorBoundary";
+import { FocusBar } from "./FocusBar";
 import { BeatBar } from "./BeatBar";
 import { SaveStatus } from "./SaveStatus";
 
@@ -37,6 +39,7 @@ export function EditorPane() {
   const hasJob = usePipelineStore((s) => (sceneId ? sceneId in s.byScene : false));
   const saveVersion = useSceneStore((s) => s.saveVersion);
   const dismissNotice = useSceneStore((s) => s.dismissNotice);
+  const focusMode = useUiStore((s) => s.focusMode);
   const heading = useSceneHeading();
 
   const onChange = useCallback(
@@ -66,30 +69,34 @@ export function EditorPane() {
 
   return (
     <Stack sx={{ height: "100%", minHeight: 0 }}>
-      <Stack
-        direction="row"
-        spacing={2}
-        sx={{ alignItems: "center", justifyContent: "space-between", px: 2, py: 1 }}
-      >
-        <Typography variant="subtitle1" component="h2" noWrap sx={{ minWidth: 0 }}>
-          {heading ? `${heading} · ` : ""}
-          {node?.title ?? "Scena"}
-        </Typography>
-        <Stack direction="row" spacing={2} sx={{ alignItems: "center", flexShrink: 0 }}>
-          <SaveStatus />
-          <Button
-            size="small"
-            variant="outlined"
-            disabled={loadStatus !== "ready"}
-            onClick={() => void saveVersion()}
-          >
-            Salva versione
-          </Button>
+      {/* Focus mode hides the header and the beat but keeps them mounted (the beat may hold unsaved typing). */}
+      <Box hidden={focusMode} sx={{ display: focusMode ? "none" : "block" }}>
+        <Stack
+          direction="row"
+          spacing={2}
+          sx={{ alignItems: "center", justifyContent: "space-between", px: 2, py: 1 }}
+        >
+          <Typography variant="subtitle1" component="h2" noWrap sx={{ minWidth: 0 }}>
+            {heading ? `${heading} · ` : ""}
+            {node?.title ?? "Scena"}
+          </Typography>
+          <Stack direction="row" spacing={2} sx={{ alignItems: "center", flexShrink: 0 }}>
+            <SaveStatus />
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={loadStatus !== "ready"}
+              onClick={() => void saveVersion()}
+            >
+              Salva versione
+            </Button>
+          </Stack>
         </Stack>
-      </Stack>
-      <Divider />
-      <BeatBar />
-      <StartNotice sx={{ borderRadius: 0 }} />
+        <Divider />
+        <BeatBar />
+        <StartNotice sx={{ borderRadius: 0 }} />
+      </Box>
+      {focusMode && <FocusBar />}
 
       {/* Side by side when there is room, stacked otherwise (container query). */}
       <Box

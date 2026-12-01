@@ -9,6 +9,7 @@ import {
   Typography,
 } from "@mui/material";
 import { NodeType, type TreeNode } from "../../lib/backend";
+import { visuallyHidden } from "../../lib/a11y";
 import { STATUS_BADGE, STATUS_COLOR, STATUS_ICON, STATUS_LABEL, TYPE_LABEL } from "./labels";
 import { AddIcon, CheckCircleIcon, ChevronRightIcon, ExpandMoreIcon, MoreVertIcon } from "./icons";
 import { usePipelineStore } from "../../stores/pipelineStore";
@@ -265,9 +266,12 @@ function NavigatorRowImpl({
         variant="caption"
         color="text.secondary"
         sx={{ flexShrink: 0, minWidth: 28, textAlign: "right" }}
-        aria-label={`${words} parole`}
       >
         {words}
+        <Box component="span" sx={visuallyHidden}>
+          {" "}
+          parole
+        </Box>
       </Typography>
 
       {childType && (

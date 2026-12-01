@@ -17,6 +17,21 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as domain$0 from "../domain/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
+/**
+ * CheckProviders checks every configured provider in parallel (at most
+ * checkConcurrency at a time, checkTimeout each) by listing its models: it
+ * costs no tokens. The statuses follow the order of the configuration. A
+ * failure is reported in the status (stable error code and a message without
+ * secrets), never as the error of the call.
+ */
+export function CheckProviders(): $CancellablePromise<domain$0.ProviderStatus[] | null> {
+    return $Call.ByID(2836296792);
+}
+
 /**
  * DeleteProvider removes a provider and its API key; roles that used it are
  * left unassigned.
@@ -56,9 +71,7 @@ export function ListProviders(): $CancellablePromise<domain$0.ProviderConfig[] |
 
 /**
  * SaveProvider creates (empty ID) or updates a provider. HasAPIKey in the
- * input is ignored: it only changes through SetAPIKey. Anthropic and Gemini
- * providers can be saved, but connection tests and discovery answer
- * unsupported_kind until their drivers exist (M7).
+ * input is ignored: it only changes through SetAPIKey.
  */
 export function SaveProvider($in: domain$0.ProviderConfig): $CancellablePromise<domain$0.ProviderConfig> {
     return $Call.ByID(233320474, $in);
@@ -89,4 +102,16 @@ export function SetRoleMatrix(m: domain$0.RoleMatrix): $CancellablePromise<domai
  */
 export function TestConnection(providerID: string, model: string): $CancellablePromise<domain$0.ConnectionTest> {
     return $Call.ByID(457330770, providerID, model);
+}
+
+/**
+ * TestCritique runs the Reviewer prompt (same templates, schema and report
+ * validation as the pipeline) on a passage of text, so the author can try a
+ * model, a role profile or the project rubric without a scene or a project.
+ * The verdict is judged against the default refine threshold. A single call
+ * is made (no retry beyond the driver's own); an invalid report is the
+ * review_invalid_json error. Nothing is stored and nothing is accounted.
+ */
+export function TestCritique($in: $models.CritiqueTestInput): $CancellablePromise<$models.CritiqueTestResult> {
+    return $Call.ByID(2326267750, $in);
 }

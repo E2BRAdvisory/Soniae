@@ -3,6 +3,8 @@ import { act, render, waitFor } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material";
 import { theme } from "../../app/theme";
 import { useReviewerStore } from "../../stores/reviewerStore";
+import { DEFAULT_PREFS, useUiPrefsStore } from "../../stores/uiPrefsStore";
+import { useUiStore } from "../../stores/uiStore";
 import MilkdownEditor from "./MilkdownEditor";
 
 // Smoke test of the real Crepe editor under jsdom: it mounts, reports the
@@ -91,5 +93,39 @@ describe("MilkdownEditor (real Crepe)", () => {
     // After unmount the subscription is gone: a request is not applied anywhere.
     act(() => useReviewerStore.getState().requestHighlight(["porta"]));
     expect(useReviewerStore.getState().highlightMatches).toBeNull();
+  });
+
+  it("follows Focus mode and the preferences without rebuilding the editor", async () => {
+    useUiStore.setState({ focusMode: false });
+    useUiPrefsStore.setState({ prefs: DEFAULT_PREFS });
+    const onReady = vi.fn();
+    const { container } = render(
+      <ThemeProvider theme={theme}>
+        <MilkdownEditor
+          initialValue={"Primo paragrafo.\n\nSecondo paragrafo."}
+          editorKey={1}
+          onChange={vi.fn()}
+          onReady={onReady}
+        />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(onReady).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    const host = container.firstElementChild as HTMLElement;
+    const pm = container.querySelector(".ProseMirror");
+    expect(host).not.toHaveAttribute("data-focus-mode");
+
+    act(() => {
+      useUiStore.setState({ focusMode: true });
+      useUiPrefsStore.setState({
+        prefs: { ...DEFAULT_PREFS, editorFontSize: 22, typewriter: true },
+      });
+    });
+    expect(host).toHaveAttribute("data-focus-mode", "true");
+    // Same editor, same DOM: only the styles changed.
+    expect(container.querySelector(".ProseMirror")).toBe(pm);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    // The block with the cursor is marked (the first one: the cursor starts at the beginning).
+    expect(container.querySelectorAll(".soniae-current-block")).toHaveLength(1);
+    useUiStore.setState({ focusMode: false });
   });
 });

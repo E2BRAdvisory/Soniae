@@ -9,7 +9,7 @@ vi.mock("../lib/events", async (orig) => ({
   onEvent: (await import("../test/backend")).onEvent,
 }));
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AppService, ProjectService, appError, emit, resetBackend } from "../test/backend";
 import { EVENTS } from "../lib/events";
@@ -193,29 +193,35 @@ describe("studio", () => {
     expect(bar).toHaveTextContent("Writer: non configurato");
   });
 
-  it("shows Diff v1/v2 and Export disabled, each with its milestone; Write + Review lives in the beat bar", async () => {
+  it("shows Export disabled with its milestone, Diff v1/v2 disabled without a scene; Write + Review lives in the beat bar", async () => {
     await openStudio();
     const header = screen.getByRole("banner");
-    for (const [name, milestone] of [
-      ["Diff v1/v2", "M6"],
-      ["Export", "M9"],
-    ]) {
-      const btn = within(header).getByRole("button", { name });
-      expect(btn).toBeDisabled();
-      await userEvent.hover(btn.parentElement as HTMLElement);
-      expect(await screen.findByRole("tooltip")).toHaveTextContent(`Disponibile con ${milestone}`);
-      await userEvent.unhover(btn.parentElement as HTMLElement);
-    }
+    const exportBtn = within(header).getByRole("button", { name: "Export" });
+    expect(exportBtn).toBeDisabled();
+    await userEvent.hover(exportBtn.parentElement as HTMLElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Disponibile con M9");
+    await userEvent.unhover(exportBtn.parentElement as HTMLElement);
+
+    const diffBtn = within(header).getByRole("button", { name: "Diff v1/v2" });
+    expect(diffBtn).toBeDisabled();
+    await userEvent.hover(diffBtn.parentElement as HTMLElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Apri una scena con almeno due versioni",
+    );
+    await userEvent.unhover(diffBtn.parentElement as HTMLElement);
     // No duplicate: «Write + Review» is only in the beat bar of the open scene.
     expect(within(header).queryByRole("button", { name: "Write + Review" })).toBeNull();
   });
 
-  it("focus mode hides Navigator and Inspector, and the panels can be collapsed", async () => {
+  it("focus mode is available only with an open scene; the panels can be collapsed", async () => {
     await openStudio();
+    expect(screen.getByRole("button", { name: "Focus" })).toBeDisabled();
+    // A scene is open (its text is not loaded: no editor is needed here).
+    act(() => useSceneStore.setState({ sceneId: "s1" }));
     await userEvent.click(screen.getByRole("button", { name: "Focus" }));
     expect(screen.queryByRole("navigation", { name: "Navigator" })).not.toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "Inspector" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Esci da Focus" }));
+    await userEvent.keyboard("{Escape}");
     expect(screen.getByRole("navigation", { name: "Navigator" })).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Nascondi Inspector" }));

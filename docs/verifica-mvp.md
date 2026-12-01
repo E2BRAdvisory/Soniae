@@ -1,4 +1,4 @@
-# Verifica dell'MVP (M4), di M4e e di M5
+# Verifica dell'MVP (M4), di M4e, di M5 e da eseguire per M6–M8
 
 Il cancello MVP del piano: un autore crea un progetto, scrive una scena, genera con un modello locale e accetta il testo. Questa pagina riporta come è stato verificato e con quale esito (2026-11-28), e che cosa non è stato provato.
 
@@ -85,6 +85,25 @@ Nel passo 6 il proxy ha contato **4 chiamate** al modello per una sola risposta 
 - **Inspector dopo la riapertura.** Mostra il report più recente, non quello della revisione approvata.
 - **Modelli piccoli.** Un modello da 2 miliardi di parametri produce falsi avvisi di continuità: il giudizio del Revisore va letto con questo limite.
 
+## M6–M8: da verificare
+
+**Nessun esito è stato registrato.** M6, M7 e M8 sono nel codice (non committato) e coperti da test automatici (`task ci`), ma l'E2E con la UI reale non è stato eseguito. Questa è la lista dei passi, con lo stesso metodo delle sezioni precedenti (`go build -tags server`, Playwright nello scratchpad, `HOME` temporanea, Ollama locale). I passi 8 e 9 non rientrano in quel metodo: il passo 8 usa chiavi reali e parte solo su richiesta esplicita dell'utente, il passo 9 richiede la finestra desktop Wails.
+
+| Passo | Cosa fare | Esito atteso da confermare |
+| --- | --- | --- |
+| 1. Diff parziale | Scena con testo dell'autore su più paragrafi; «Genera». A job concluso nella proposta, rifiuta un blocco e accettane un altro, poi «Applica selezione» | Il testo risultante ha solo i blocchi accettati; i rifiutati restano come scritti; nasce una revisione `human` attiva e la bozza coincide. «Accetta proposta» accetta ancora tutto. Un modello che separa i paragrafi con un solo a capo non collassa in un blocco |
+| 2. Concorrenza del diff | Con la proposta aperta, cambia la bozza o la revisione attiva da un'altra via (per esempio chiamando il binding `SaveDraft` o `SnapshotScene` via HTTP) e premi «Applica selezione» | `stale_base`: la scena si ricarica, niente è sovrascritto |
+| 3. Ripristino | Nell'Inspector, «Ripristina» una versione vecchia. Variante: scrivi nell'editor senza «Salva versione» e ripristina | Nasce una nuova revisione `human` attiva con il testo vecchio; nella variante, prima una revisione col testo non salvato. Bozza ed editor aggiornati. Con un job in corso: `scene_busy` |
+| 4. Cronologia | Controlla autore, modello e punteggio del Revisore sulle righe; anteprima e «Confronta con l'attiva» | Il punteggio c'è solo per le revisioni giudicate dal Reviewer |
+| 5. Diff v1/v2 | «Diff v1/v2» nella barra in alto, in modalità fianco a fianco e in linea; confronto tra due revisioni qualsiasi | Sola lettura; parole aggiunte e rimosse distinte anche senza colore; apostrofi italiani (`l'uomo`) non spezzano la parola |
+| 6. Ricerca | Cmd/Ctrl+Maiusc+F e la lente in alto, da ogni vista; parola con accento, senza accento, prefisso, titolo di scena | Estratti con i termini evidenziati, frecce e Invio, salto alla scena giusta, Esc chiude |
+| 7. Model Matrix: consumo | Dopo una generazione con Reviewer e un'approvazione, apri la Model Matrix | Consumo per ruolo, provider e modello che cresce a ogni chiamata (evento `soniae:usage`); periodi sessione, 24 ore e tutto; stato e latenza dei provider (`CheckProviders`) con Ollama acceso e spento; «Prova il prompt di critica» senza progetto aperto |
+| 8. Anthropic e Gemini reali | **Solo su richiesta esplicita dell'utente, con sue chiavi.** Per ciascun provider: chiave nel keyring, «Scopri modelli», «Prova connessione», Writer, Reviewer (JSON via tool o schema) e Summarizer, Auto-Refine con due giri, ragionamento con budget | Streaming, JSON valido, `CountTokens` coerente col consumo riportato, token letti e scritti in cache visibili nella Model Matrix dalla seconda passata. Da annotare con modello e data: finestre di contesto, soglie di cache di Gemini, rifiuto di parametri |
+| 9. Focus, scorciatoie e tema su Wails reale | Nell'app desktop (non in modalità server): Focus da pulsante, menu Vista e Cmd/Ctrl+Maiusc+Invio, uscita con Esc; Cmd/Ctrl+Maiusc+F, +1, +2 e Cmd/Ctrl+/; menu Aiuto; Preferenze: tema chiaro, scuro e sistema, dimensione, larghezza, macchina da scrivere; riapertura dell'app; tema nella finestra Model Matrix | Ogni scorciatoia agisce una sola volta (la doppia consegna menu e WebView è scartata); le preferenze restano dopo il riavvio e valgono in entrambe le finestre; lo sfondo all'avvio segue il tema scelto senza lampo; Esc non esce dal Focus se un dialog è aperto; con «riduci movimento» attivo del sistema niente animazioni |
+| 10. Tastiera e screen reader | Solo con Tab: «Vai all'editor», FocusBar, Navigator; con VoiceOver o equivalente l'annuncio «Modalità Focus attiva» | Ordine di tabulazione e annunci come descritti in [ADR 0019](adr/0019-focus-scorciatoie-preferenze-ui.md) |
+
+Limiti noti prima della prova: i test dei provider cloud usano solo `httptest`; Cmd/Ctrl+Maiusc+1 e +2 non sono stati provati su Windows e Linux; il rendering dei token resta misurato solo in jsdom.
+
 ## Limiti
 
 - **Dialog nativi non disponibili in modalità server:** il progetto è stato creato con il binding `ProjectService.CreateProject` via HTTP, non con «Nuovo progetto» e il selettore di file.
@@ -93,4 +112,4 @@ Nel passo 6 il proxy ha contato **4 chiamate** al modello per una sola risposta 
 - **M4e e M5:** modello diverso da quello del cancello MVP (`openbmb/minicpm5-2b`, un modello piccolo: la qualità del giudizio del Revisore non è rappresentativa). Nell'E2E di M5 i riassunti dei capitoli precedenti non sono stati esercitati e il retry corretto non è stato riprovato con il proxy.
 - **Modelli piccoli:** `gemma3:1b-it-qat` a volte non mette a capo tra i paragrafi; il frontend lo ripara (`lib/paragraphs.ts`), ma la qualità del testo dipende dal modello.
 - Il rendering dei token è misurato solo in jsdom ([baseline](baseline-prestazioni.md)).
-- Il diff a blocchi non è ancora disponibile (è previsto in M6): «Accetta» sostituisce la bozza con l'intera proposta.
+- Il diff a blocchi non era disponibile durante questi E2E (è arrivato con M6): «Accetta» sostituiva la bozza con l'intera proposta. Per il diff e il ripristino vedi la sezione seguente.

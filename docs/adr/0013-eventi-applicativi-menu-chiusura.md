@@ -22,14 +22,16 @@ Dichiarati in `internal/services/events.go` e registrati con `RegisterEvent` ([A
 | Evento | Payload | Quando |
 | --- | --- | --- |
 | `soniae:app:flush` | `{ token }` | L'app sta per chiudersi: il frontend salva ciò che è in sospeso e risponde con `AppService.FlushDone`. |
-| `soniae:menu` | `{ action }` | Una voce del menu nativo da gestire nel frontend: `new_project`, `open_project`, `close_project`, `save_version`, `toggle_focus`. |
+| `soniae:menu` | `{ action }` | Una voce del menu nativo da gestire nel frontend: `new_project`, `open_project`, `close_project`, `save_version`, `toggle_focus` e, dal M6 e M8, `search`, `toggle_navigator`, `toggle_inspector`, `shortcuts`. |
 | `soniae:config:changed` | `{}` | Dopo ogni modifica riuscita di provider, chiavi API o matrice dei ruoli. |
 | `soniae:project:changed` | `{ open, path, title }` | Dopo creazione, apertura e chiusura del progetto e dopo un cambio di titolo. `path` e `title` sono vuoti se `open` è `false`. |
+| `soniae:ui:prefs` | `{ prefs }` | Dopo `AppService.SetUIPrefs`: ogni finestra applica le nuove preferenze dell'interfaccia (tema, tipografia dell'editor). Vedi [ADR 0006](0006-config-applicativa.md). |
 
 ### AppService
 
 Servizio Wails in `internal/services/app_service.go`, dietro il quale sta lo `Shell` (non è un servizio: i suoi metodi non sono binding).
 
+- `GetUIPrefs()` e `SetUIPrefs(prefs)` leggono e salvano le preferenze dell'interfaccia in `config.json` (campo `ui`, [ADR 0006](0006-config-applicativa.md)). `SetUIPrefs` risponde `invalid_input` se un valore è fuori dai limiti.
 - `OpenModelMatrix()` apre la finestra Model Matrix (`/#/matrix`) o la porta in primo piano. Chiudendola la finestra viene distrutta e la chiamata successiva la ricrea.
 - `FlushDone(token, saved)` risponde a `soniae:app:flush`. Un token sconosciuto, scaduto o vuoto è ignorato.
 - `QuitWithoutSaving()` esce senza un nuovo flush: è la scelta esplicita dell'autore dopo un salvataggio fallito. Il progetto viene comunque chiuso (checkpoint WAL, job annullati).
@@ -52,10 +54,10 @@ Il frontend risponde `saved=true` solo se bozza, beat e moduli sono davvero salv
 
 ### Menu nativo e finestre
 
-- Il menu è in italiano (File, Modifica, Vista, Finestra; su macOS anche il menu «Soniae»). Le voci personalizzate sono in `internal/services/app_menu.go`: «Nuovo progetto…» (Cmd/Ctrl+N), «Apri progetto…» (Cmd/Ctrl+O), «Chiudi progetto», «Salva versione» (Cmd/Ctrl+S), «Modalità Focus» (Cmd/Ctrl+Maiusc+Invio), «Model Matrix» (Cmd/Ctrl+Maiusc+M). Le voci Modifica servono all'editor dentro la WebView.
+- Il menu è in italiano (File, Modifica, Vista, Finestra; su macOS anche il menu «Soniae»). Le voci personalizzate sono in `internal/services/app_menu.go`: «Nuovo progetto…» (Cmd/Ctrl+N), «Apri progetto…» (Cmd/Ctrl+O), «Chiudi progetto», «Salva versione» (Cmd/Ctrl+S), «Modalità Focus» (Cmd/Ctrl+Maiusc+Invio), «Model Matrix» (Cmd/Ctrl+Maiusc+M). Dal M6 e M8 il menu Vista ha anche «Cerca nel libro…» (Cmd/Ctrl+Maiusc+F, azione `search`), «Mostra o nascondi Navigator» (Cmd/Ctrl+Maiusc+1, `toggle_navigator`) e «Mostra o nascondi Inspector» (Cmd/Ctrl+Maiusc+2, `toggle_inspector`), e un menu «Aiuto» con «Scorciatoie da tastiera» (Cmd/Ctrl+/, `shortcuts`). Gli acceleratori evitano quelli di sistema di macOS (Cmd+Maiusc+3/4/5) e la tastiera di Milkdown (Mod-Alt-0..6, Mod-Maiusc-7/8/9, Mod-Maiusc-B). Il registro delle scorciatoie del frontend è in [ADR 0019](0019-focus-scorciatoie-preferenze-ui.md). Le voci Modifica servono all'editor dentro la WebView.
 - «Model Matrix» è gestita da Go (`AppService.OpenModelMatrix`) e non arriva al frontend. Le altre azioni portano in primo piano la finestra principale ed emettono `soniae:menu`.
 - La finestra Model Matrix **non ascolta** `soniae:menu` né `soniae:app:flush`: non ha bozze, e una sua risposta anticipata a `FlushDone` farebbe chiudere l'app prima che l'editor abbia salvato. Ascolta solo `soniae:config:changed` per ricaricare provider e ruoli.
-- Il colore di sfondo delle finestre segue il tema di sistema (`WindowBackground`: crema `#faf8f4` per il chiaro, `#121212` per lo scuro), per evitare il lampo chiaro all'avvio in tema scuro. `Env.IsDarkMode` esiste solo dopo l'avvio dell'app: la finestra nasce con il colore chiaro e `ApplicationStarted` lo corregge; `frontend/index.html` colora la pagina con `prefers-color-scheme`.
+- Il colore di sfondo delle finestre segue il tema scelto nelle preferenze: `services.ResolveDark` fa vincere `light` e `dark`, mentre `system` (e qualunque altro valore) segue il tema di sistema. `WindowBackground` dà crema `#faf8f4` per il chiaro e `#121212` per lo scuro, per evitare il lampo chiaro all'avvio in tema scuro. `Env.IsDarkMode` esiste solo dopo l'avvio dell'app: la finestra nasce con il colore chiaro e `ApplicationStarted` lo corregge; `frontend/index.html` colora la pagina con `prefers-color-scheme` o, se l'ultima esecuzione ha salvato un tema esplicito (chiave `soniae-mode` in `localStorage`), con quello.
 
 ## Alternative considerate
 

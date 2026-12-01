@@ -32,6 +32,7 @@ import { NodeMenu } from "./NodeMenu";
 import { NavigatorRow, type RowActions, type RowDnd } from "./NavigatorRow";
 import {
   canContain,
+  ancestorIds,
   childTypeOf,
   countDescendants,
   findNode,
@@ -126,6 +127,7 @@ export function Navigator() {
   const currentSceneId = useSceneStore((s) => s.sceneId);
 
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [revealedFor, setRevealedFor] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -159,6 +161,38 @@ export function Navigator() {
     );
     el?.focus();
   }, []);
+
+  // A scene opened from outside the tree (search result, link, project reload) must be seen:
+  // open the acts and chapters above it once, then bring its row into view. Adjusted while
+  // rendering (no extra pass); `revealedFor` keeps a chapter the author closes afterwards closed,
+  // and a refresh of the tree from re-opening it.
+  if (currentSceneId !== revealedFor) {
+    const ancestors = currentSceneId ? ancestorIds(tree, currentSceneId) : [];
+    if (!currentSceneId) setRevealedFor(null);
+    // A null answer: the tree has not loaded this scene yet, try again with the next tree.
+    else if (ancestors) {
+      setRevealedFor(currentSceneId);
+      if (ancestors.some((id) => collapsed.has(id))) {
+        setCollapsed(new Set([...collapsed].filter((id) => !ancestors.includes(id))));
+      }
+    }
+  }
+
+  // After the render that shows the row.
+  const scrolledFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!revealedFor) {
+      scrolledFor.current = null;
+      return;
+    }
+    if (scrolledFor.current === revealedFor) return;
+    const el = containerRef.current?.querySelector<HTMLElement>(
+      `[data-node-id="${CSS.escape(revealedFor)}"]`,
+    );
+    if (!el) return;
+    scrolledFor.current = revealedFor;
+    el.scrollIntoView?.({ block: "nearest" });
+  }, [revealedFor, rows]);
 
   // Moving or renaming re-orders the DOM: give the focus back to the same node.
   useEffect(() => {
