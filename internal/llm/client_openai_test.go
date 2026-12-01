@@ -34,6 +34,9 @@ func contentEvent(s string) string {
 	return sseData(`{"choices":[{"delta":{"content":` + string(b) + `}}]}`)
 }
 
+// stopEvent is the last chunk of a complete stream (finish_reason set).
+const stopEvent = `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}` + "\n\n"
+
 func serveSSE(body string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -169,7 +172,7 @@ func TestStreamHugeLine(t *testing.T) {
 }
 
 func TestStreamEndsWithoutDone(t *testing.T) {
-	srv := httptest.NewServer(serveSSE(contentEvent("abc")))
+	srv := httptest.NewServer(serveSSE(contentEvent("abc") + stopEvent))
 	defer srv.Close()
 	c, closeIdle := newTestClient(srv, "")
 	defer closeIdle()

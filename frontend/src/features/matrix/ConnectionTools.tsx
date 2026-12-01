@@ -15,30 +15,23 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import type { ConnectionTest } from "../../lib/backend";
 import { isFailure, useMatrixStore } from "../../stores/matrixStore";
 
 const NO_MODELS: never[] = [];
 
-type TestView = { kind: "result"; test: ConnectionTest } | { kind: "error"; text: string } | null;
-
 /** Model discovery (FR-02.1) and connection test with time to first token. */
-export function ConnectionTools({
-  providerId,
-  supported,
-}: {
-  providerId: string;
-  supported: boolean;
-}) {
+export function ConnectionTools({ providerId }: { providerId: string }) {
   const models = useMatrixStore((s) => s.models[providerId]) ?? NO_MODELS;
   const discover = useMatrixStore((s) => s.discover);
   const testConnection = useMatrixStore((s) => s.testConnection);
+  // Kept in the store: it survives a change of selection in the provider list.
+  const lastTest = useMatrixStore((s) => s.lastTests[providerId]);
   const [model, setModel] = useState("");
   const [discovering, setDiscovering] = useState(false);
   const [discoverError, setDiscoverError] = useState<string | null>(null);
   const [discovered, setDiscovered] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [view, setView] = useState<TestView>(null);
+  const [testError, setTestError] = useState<string | null>(null);
 
   const onDiscover = async () => {
     setDiscovering(true);
@@ -51,10 +44,10 @@ export function ConnectionTools({
 
   const onTest = async () => {
     setTesting(true);
-    setView(null);
+    setTestError(null);
     const r = await testConnection(providerId, model);
     setTesting(false);
-    setView(isFailure(r) ? { kind: "error", text: r.error } : { kind: "result", test: r.test });
+    if (isFailure(r)) setTestError(r.error);
   };
 
   return (
@@ -62,16 +55,10 @@ export function ConnectionTools({
       <Typography variant="subtitle2" component="h3">
         Modelli e connessione
       </Typography>
-      {!supported && (
-        <Alert severity="info" role="note">
-          Scoperta dei modelli e prova di connessione: connessione disponibile in una versione
-          successiva.
-        </Alert>
-      )}
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: "flex-start" }}>
         <Button
           variant="outlined"
-          disabled={!supported || discovering}
+          disabled={discovering}
           onClick={() => void onDiscover()}
           startIcon={discovering ? <CircularProgress size={16} /> : undefined}
         >
@@ -83,7 +70,6 @@ export function ConnectionTools({
           label="Modello per la prova"
           value={model}
           onChange={(e) => setModel(e.target.value)}
-          disabled={!supported}
           sx={{ minWidth: 240 }}
         >
           <MenuItem value="">Automatico</MenuItem>
@@ -95,7 +81,7 @@ export function ConnectionTools({
         </TextField>
         <Button
           variant="contained"
-          disabled={!supported || testing}
+          disabled={testing}
           onClick={() => void onTest()}
           startIcon={testing ? <CircularProgress size={16} color="inherit" /> : undefined}
         >
@@ -108,19 +94,22 @@ export function ConnectionTools({
           {discoverError}
         </Alert>
       )}
-      {view?.kind === "error" && (
+      {testError && (
         <Alert severity="error" role="alert">
-          {view.text}
+          {testError}
         </Alert>
       )}
-      {view?.kind === "result" &&
-        (view.test.ok ? (
+      {!testError &&
+        !testing &&
+        lastTest &&
+        (lastTest.test.ok ? (
           <Alert severity="success" role="status">
-            Connessione riuscita: primo token in {Math.round(view.test.ttftMs)} ms.
+            Connessione riuscita: primo token in {Math.round(lastTest.test.ttftMs)} ms
+            {lastTest.model ? ` (modello ${lastTest.model})` : ""}.
           </Alert>
         ) : (
           <Alert severity="error" role="alert">
-            Connessione non riuscita: {view.test.error || "errore sconosciuto."}
+            Connessione non riuscita: {lastTest.test.error || "errore sconosciuto."}
           </Alert>
         ))}
 

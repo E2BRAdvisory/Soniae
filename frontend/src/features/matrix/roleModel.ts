@@ -1,4 +1,4 @@
-import { Role, type RoleMatrix, type RoleProfile } from "../../lib/backend";
+import { ProviderKind, Role, type RoleMatrix, type RoleProfile } from "../../lib/backend";
 
 export const ROLE_KEYS = ["writer", "reviewer", "summarizer"] as const;
 export type RoleKey = (typeof ROLE_KEYS)[number];
@@ -8,12 +8,12 @@ export const ROLE_INFO: Record<RoleKey, { role: Role; label: string; note: strin
   reviewer: {
     role: Role.RoleReviewer,
     label: "Reviewer",
-    note: "Valuta la bozza. Sarà usato dal Revisore (M5): per ora il profilo viene solo salvato.",
+    note: "Valuta la bozza e produce il rapporto di revisione.",
   },
   summarizer: {
     role: Role.RoleSummarizer,
     label: "Summarizer",
-    note: "Riassume i capitoli. Sarà usato dal riassunto progressivo (M5): per ora il profilo viene solo salvato.",
+    note: "Riassume le scene approvate e i capitoli.",
   },
 };
 
@@ -28,6 +28,36 @@ export const EFFORT_OPTIONS: readonly { value: string; label: string }[] = [
 
 export const EFFORT_HINT =
   "Per i modelli locali con thinking (Ollama, LM Studio) conviene none: senza, il ragionamento può consumare tutti i token.";
+
+/** Anthropic turns Extended Thinking on from this budget (tokens) and ignores temperature/top-p. */
+export const ANTHROPIC_MIN_THINKING_BUDGET = 1024;
+
+/** Hint under «Budget di ragionamento», specific to the provider kind and the typed value. */
+export function budgetHint(kind: ProviderKind | undefined, budget: string): string {
+  const n = INTEGER.test(budget.trim()) ? Number(budget.trim()) : null;
+  switch (kind) {
+    case ProviderKind.ProviderAnthropic:
+      return n !== null && n >= ANTHROPIC_MIN_THINKING_BUDGET
+        ? "Extended Thinking attivo: temperature e top-p non vengono inviate."
+        : `Da ${ANTHROPIC_MIN_THINKING_BUDGET} token in su attiva l'Extended Thinking e disattiva temperature e top-p; 0 = disattivato.`;
+    case ProviderKind.ProviderGemini:
+      return "Per Gemini è il Thinking Budget (token); 0 = disattivato.";
+    default:
+      return "Token di thinking; 0 = disattivato";
+  }
+}
+
+/** Hint under «Sforzo di ragionamento», specific to the provider kind. */
+export function effortHint(kind: ProviderKind | undefined): string {
+  switch (kind) {
+    case ProviderKind.ProviderAnthropic:
+      return "Con Anthropic il ragionamento si regola con il budget (da 1024 token in su).";
+    case ProviderKind.ProviderGemini:
+      return "Con «none» il Thinking Budget di Gemini viene impostato a 0.";
+    default:
+      return EFFORT_HINT;
+  }
+}
 
 /** Text form of a profile: every field is a string so the author can type freely. */
 export interface RoleForm {

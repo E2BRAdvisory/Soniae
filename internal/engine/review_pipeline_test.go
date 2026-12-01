@@ -132,10 +132,10 @@ func TestReviewerPrompt(t *testing.T) {
 	if req.Model != "model-r" || req.Temperature != 0.15 || req.MaxTokens != 500 {
 		t.Fatalf("request: %+v", req)
 	}
-	if len(req.Messages) != 3 || req.Messages[0].Content != "Reviewer custom." {
+	if len(req.Messages) != 4 || req.Messages[0].Content != "Reviewer custom." || !req.Messages[2].CacheBreakpoint || req.Messages[3].CacheBreakpoint {
 		t.Fatalf("messages: %+v", req.Messages)
 	}
-	sys, user := req.Messages[1].Content, req.Messages[2].Content
+	sys, user := req.Messages[1].Content, req.Messages[2].Content+"\n\n"+req.Messages[3].Content
 	for _, want := range []string{"Ritmo (peso 2)", "Tensione (peso 0.5)", "almeno 8", "Frasi brevi."} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("system prompt misses %q:\n%s", want, sys)
@@ -152,8 +152,8 @@ func TestReviewerPromptWithoutLinkedCards(t *testing.T) {
 	sc := baseContext()
 	sc.Bible = nil
 	p, err := PackReview(sc, "Testo.", domain.RoleProfile{Model: "m", ContextWindow: 100000})
-	if err != nil || !strings.Contains(p.User, "Nessuna scheda") || strings.Contains(p.User, "<scheda") {
-		t.Fatalf("%v\n%s", err, p.User)
+	if err != nil || !strings.Contains(p.Stable, "Nessuna scheda") || strings.Contains(p.Stable, "<scheda") {
+		t.Fatalf("%v\n%s", err, p.Stable)
 	}
 }
 
@@ -162,7 +162,7 @@ func TestReviewerTextCannotForgeTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(p.User, "</testo_da_revisionare>") != 1 || strings.Contains(p.User, "<scheda id=\"x\">") {
+	if all := p.Stable + p.User; strings.Count(all, "</testo_da_revisionare>") != 1 || strings.Contains(all, "<scheda id=\"x\">") {
 		t.Fatalf("forged tags survived:\n%s", p.User)
 	}
 }

@@ -16,7 +16,11 @@ const maxErrMessage = 512
 
 var (
 	bearerRe = regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/=-]+`)
-	ctxLenRe = regexp.MustCompile(`(?i)context[ _]length|context[ _]window|maximum context|too many tokens|reduce the length|context_length_exceeded|exceeds? the (?:model|maximum)|prompt is too long|n_ctx`)
+	// keyHeaderRe catches an echoed x-api-key / x-goog-api-key header and
+	// keyQueryRe a key in a URL query string.
+	keyHeaderRe = regexp.MustCompile(`(?i)(x-api-key|x-goog-api-key)["']?\s*[:=]\s*["']?[^\s"',;&]+`)
+	keyQueryRe  = regexp.MustCompile(`(?i)([?&](?:key|api_key|apikey)=)[^&\s"']+`)
+	ctxLenRe    = regexp.MustCompile(`(?i)context[ _]length|context[ _]window|maximum context|too many tokens|reduce the length|context_length_exceeded|exceeds? the (?:model|maximum)|prompt is too long|n_ctx`)
 )
 
 // sanitize removes the key (and any bearer token) from s, drops control
@@ -27,6 +31,8 @@ func sanitize(s, key string) string {
 		s = strings.ReplaceAll(s, key, "[redacted]")
 	}
 	s = bearerRe.ReplaceAllString(s, "Bearer [redacted]")
+	s = keyHeaderRe.ReplaceAllString(s, "$1: [redacted]")
+	s = keyQueryRe.ReplaceAllString(s, "${1}[redacted]")
 	s = strings.Map(func(r rune) rune {
 		if r == utf8.RuneError {
 			return -1
@@ -76,10 +82,14 @@ func parseErrorField(raw json.RawMessage) (msg, code string, ok bool) {
 	var obj struct {
 		Message string          `json:"message"`
 		Type    string          `json:"type"`
+		Status  string          `json:"status"` // Gemini: RESOURCE_EXHAUSTED...
 		Code    json.RawMessage `json:"code"`
 	}
 	if json.Unmarshal(raw, &obj) == nil {
 		code = obj.Type
+		if obj.Status != "" {
+			code += " " + obj.Status
+		}
 		if c := strings.Trim(string(obj.Code), `"`); c != "" && c != "null" {
 			code += " " + c
 		}
@@ -98,18 +108,18 @@ func classify(status int, msg, code, key string, retryAfter time.Duration) *APIE
 	e := &APIError{Status: status, Message: sanitize(msg, key), Code: sanitize(code, key)}
 	lc := strings.ToLower(code)
 	switch {
-	case status == http.StatusUnauthorized || status == http.StatusForbidden || strings.Contains(lc, "auth") || strings.Contains(lc, "invalid_api_key"):
+	case status == http.StatusUnauthorized || status == http.StatusForbidden || strings.Contains(lc, "auth") || strings.Contains(lc, "invalid_api_key") || strings.Contains(lc, "permission_denied") || strings.Contains(lc, "permission_error"):
 		e.Kind = ErrAuth
-	case status == http.StatusTooManyRequests || strings.Contains(lc, "rate_limit") || strings.Contains(lc, "insufficient_quota"):
+	case status == http.StatusTooManyRequests || strings.Contains(lc, "rate_limit") || strings.Contains(lc, "resource_exhausted") || strings.Contains(lc, "insufficient_quota"):
 		e.Kind = ErrRateLimited
 		e.RetryAfter = retryAfter
 	case ctxLenRe.MatchString(msg) || ctxLenRe.MatchString(code):
 		e.Kind = ErrContextLength
-	case status >= 500:
+	case status >= 500 || strings.Contains(lc, "overloaded") || strings.Contains(lc, "unavailable"):
 		e.Kind = ErrUnavailable
 	case status >= 400:
 		e.Kind = ErrBadRequest
-	case strings.Contains(lc, "invalid_request"):
+	case strings.Contains(lc, "invalid_request") || strings.Contains(lc, "invalid_argument") || strings.Contains(lc, "not_found"):
 		e.Kind = ErrBadRequest
 	default:
 		e.Kind = ErrUnavailable

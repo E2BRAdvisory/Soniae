@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Chip,
+  CircularProgress,
   List,
   ListItemButton,
   ListItemText,
@@ -11,7 +12,8 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { ProviderKind } from "../../lib/backend";
+import type { ProviderConfig, ProviderStatus } from "../../lib/backend";
+import { ERROR_CODES, messageForCode, type ErrorCode } from "../../lib/errors";
 import { useMatrixStore } from "../../stores/matrixStore";
 import { ApiKeyField } from "./ApiKeyField";
 import { ConnectionTools } from "./ConnectionTools";
@@ -20,9 +22,99 @@ import { kindLabel } from "./providerModel";
 
 type Selection = { id: string } | "new" | null;
 
+/** Text of a provider's reachability: used as accessible name and tooltip. */
+function statusText(status: ProviderStatus | undefined, checking: boolean): string {
+  if (!status) return checking ? "Verifica in corso" : "Non verificato";
+  if (status.ok) return `Raggiungibile, ${Math.round(status.latencyMs)} ms`;
+  const known = (ERROR_CODES as readonly string[]).includes(status.errorCode);
+  const reason = known ? messageForCode(status.errorCode as ErrorCode) : status.error;
+  return `Non raggiungibile: ${reason || "errore sconosciuto."}`;
+}
+
+/** Green / red / grey dot with a textual label (never colour alone). */
+function StatusDot({
+  status,
+  checking,
+}: {
+  status: ProviderStatus | undefined;
+  checking: boolean;
+}) {
+  const text = statusText(status, checking);
+  const color = !status ? "text.disabled" : status.ok ? "success.main" : "error.main";
+  return (
+    <Box
+      component="span"
+      role="img"
+      aria-label={`Stato: ${text}`}
+      title={text}
+      sx={{
+        width: 10,
+        height: 10,
+        borderRadius: "50%",
+        bgcolor: color,
+        flexShrink: 0,
+        display: "inline-block",
+      }}
+    />
+  );
+}
+
+function StatusCaption({ status }: { status: ProviderStatus | undefined }) {
+  if (!status) return null;
+  return (
+    <Typography
+      variant="caption"
+      color={status.ok ? "text.secondary" : "error"}
+      sx={{ whiteSpace: "nowrap" }}
+    >
+      {status.ok ? `${Math.round(status.latencyMs)} ms` : "Non raggiungibile"}
+    </Typography>
+  );
+}
+
+function ProviderRow({
+  provider,
+  selected,
+  status,
+  checking,
+  onSelect,
+}: {
+  provider: ProviderConfig;
+  selected: boolean;
+  status: ProviderStatus | undefined;
+  checking: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <ListItemButton selected={selected} onClick={onSelect}>
+      <ListItemText
+        primary={provider.name}
+        secondary={`${kindLabel(provider.kind)} · ${provider.baseUrl}`}
+        slotProps={{ secondary: { sx: { overflowWrap: "anywhere" } } }}
+      />
+      <Stack sx={{ ml: 1, alignItems: "flex-end" }}>
+        <Chip
+          size="small"
+          color={provider.hasApiKey ? "success" : "default"}
+          variant={provider.hasApiKey ? "filled" : "outlined"}
+          label={provider.hasApiKey ? "Chiave impostata" : "Nessuna chiave"}
+        />
+        <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", mt: 0.5 }}>
+          <StatusCaption status={status} />
+          <StatusDot status={status} checking={checking} />
+        </Stack>
+      </Stack>
+    </ListItemButton>
+  );
+}
+
 /** Provider list on the left, details (form, key, discovery, test) on the right. */
 export function ProviderPanel() {
   const providers = useMatrixStore((s) => s.providers);
+  const statuses = useMatrixStore((s) => s.statuses);
+  const checking = useMatrixStore((s) => s.checking);
+  const checkError = useMatrixStore((s) => s.checkError);
+  const checkProviders = useMatrixStore((s) => s.checkProviders);
   const [selection, setSelectionRaw] = useState<Selection>(null);
   // The provider just created: its form is remounted (key new -> id) and must keep the confirmation.
   const [justCreated, setJustCreated] = useState<string | null>(null);
@@ -45,10 +137,26 @@ export function ProviderPanel() {
         <Typography id="providers-title" variant="h6" component="h2">
           Provider
         </Typography>
-        <Button variant="outlined" size="small" onClick={() => setSelection("new")}>
-          Nuovo provider
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button
+            variant="outlined"
+            size="small"
+            disabled={checking || providers.length === 0}
+            onClick={() => void checkProviders()}
+            startIcon={checking ? <CircularProgress size={14} /> : undefined}
+          >
+            Verifica tutti
+          </Button>
+          <Button variant="outlined" size="small" onClick={() => setSelection("new")}>
+            Nuovo provider
+          </Button>
+        </Stack>
       </Stack>
+      {checkError && (
+        <Alert severity="error" role="alert" sx={{ mb: 1 }}>
+          {checkError}
+        </Alert>
+      )}
       <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ alignItems: "flex-start" }}>
         <Paper variant="outlined" sx={{ width: { xs: "100%", md: 340 }, flexShrink: 0 }}>
           {providers.length === 0 ? (
@@ -58,24 +166,14 @@ export function ProviderPanel() {
           ) : (
             <List dense disablePadding aria-label="Provider configurati">
               {providers.map((p) => (
-                <ListItemButton
+                <ProviderRow
                   key={p.id}
+                  provider={p}
                   selected={current !== null && current !== "new" && current.id === p.id}
-                  onClick={() => setSelection({ id: p.id })}
-                >
-                  <ListItemText
-                    primary={p.name}
-                    secondary={`${kindLabel(p.kind)} · ${p.baseUrl}`}
-                    slotProps={{ secondary: { sx: { overflowWrap: "anywhere" } } }}
-                  />
-                  <Chip
-                    size="small"
-                    color={p.hasApiKey ? "success" : "default"}
-                    variant={p.hasApiKey ? "filled" : "outlined"}
-                    label={p.hasApiKey ? "Chiave impostata" : "Nessuna chiave"}
-                    sx={{ ml: 1 }}
-                  />
-                </ListItemButton>
+                  status={statuses[p.id]}
+                  checking={checking}
+                  onSelect={() => setSelection({ id: p.id })}
+                />
               ))}
             </List>
           )}
@@ -114,14 +212,7 @@ export function ProviderPanel() {
               <ConnectionTools
                 key={`${selected.id}|${selected.baseUrl}|${selected.kind}|${selected.hasApiKey}`}
                 providerId={selected.id}
-                supported={selected.kind === ProviderKind.ProviderOpenAICompatible}
               />
-              {selected.kind !== ProviderKind.ProviderOpenAICompatible && (
-                <Alert severity="info" role="note">
-                  Questo tipo di provider può essere salvato, ma la connessione sarà disponibile in
-                  una versione successiva.
-                </Alert>
-              )}
             </Stack>
           )}
         </Paper>

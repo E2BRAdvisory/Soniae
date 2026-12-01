@@ -222,7 +222,7 @@ func providerMessage(code ErrorCode, err error, apiErr *llm.APIError) string {
 	case CodeRoleNotConfigured:
 		base = "role not configured: assign a provider and a model"
 	case CodeUnsupportedKind:
-		base = "this provider kind is not supported yet"
+		base = "this provider kind is not supported"
 	case CodeKeyringUnavailable:
 		return "the system keyring is unavailable"
 	}

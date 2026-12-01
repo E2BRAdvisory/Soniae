@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/efremropelato/soniae/internal/domain"
 	"github.com/efremropelato/soniae/internal/llm"
@@ -33,7 +34,9 @@ type reviewer struct {
 
 // PackReview builds the Reviewer prompt: the text to judge, the Story Bible
 // entries linked to the scene (with their IDs, so the Reviewer can cite them
-// in bible_entry_id), the beat and the rubric of the project settings. Nothing
+// in bible_entry_id), the beat and the rubric of the project settings. The
+// cards go in the stable message, so the reviews of Auto-Refine share the
+// cacheable prefix. Nothing
 // is ever cut: when it does not fit the model window the error wraps
 // domain.ErrContextOverflow, never a provider error.
 func PackReview(sc domain.SceneContext, text string, p domain.RoleProfile) (Prompt, error) {
@@ -52,34 +55,32 @@ func PackReview(sc domain.SceneContext, text string, p domain.RoleProfile) (Prom
 			Summary: strings.TrimSpace(e.Summary), Details: compactDetails(e.Details),
 		})
 	}
+	stable, err := renderReviewerStable(d)
+	if err != nil {
+		return Prompt{}, err
+	}
 	user, err := renderReviewerUser(d)
 	if err != nil {
 		return Prompt{}, err
 	}
-	if err := checkFit(p, system, user); err != nil {
+	if err := checkFit(p, system, stable, user); err != nil {
 		return Prompt{}, fmt.Errorf("review prompt: %w", err)
 	}
-	return Prompt{System: system, User: user}, nil
+	return Prompt{System: system, Stable: stable, User: user}, nil
 }
 
 // checkFit verifies that a prompt that cannot be cut fits the budget of the
 // profile (window minus output reserve minus the custom system prompt, as in
 // Pack) and wraps domain.ErrContextOverflow when it does not.
-func checkFit(p domain.RoleProfile, system, user string) error {
-	window := p.ContextWindow
-	if window <= 0 {
-		window = DefaultContextWindow
-	}
-	reserve := p.MaxOutputTokens
-	if reserve <= 0 {
-		reserve = window * OutputReservePercent / 100
-	}
-	custom := 0
-	if p.SystemPrompt != "" {
-		custom = EstimateTokensFor(p.Model, p.SystemPrompt) + messageOverheadTokens
-	}
+func checkFit(p domain.RoleProfile, system string, users ...string) error {
+	window, reserve, custom := fitParams(p)
 	budget := window - reserve - custom
-	need := EstimateTokensFor(p.Model, system) + EstimateTokensFor(p.Model, user) + 2*messageOverheadTokens
+	need := EstimateTokensFor(p.Model, system) + messageOverheadTokens
+	for _, u := range users {
+		if u != "" {
+			need += EstimateTokensFor(p.Model, u) + messageOverheadTokens
+		}
+	}
 	if need > budget {
 		return fmt.Errorf("%w: the prompt needs about %d tokens but the budget is %d (window %d, output reserve %d, custom system prompt %d)",
 			domain.ErrContextOverflow, need, budget, window, reserve, custom)
@@ -102,20 +103,21 @@ func (e *Engine) review(ctx context.Context, j *job, rv reviewer, sc domain.Scen
 		linked[b.ID] = true
 	}
 
-	messages := []llm.Message{
-		{Role: llm.RoleSystem, Content: prompt.System},
-		{Role: llm.RoleUser, Content: prompt.User},
+	if err := e.checkCounted(ctx, rv.prov, rv.profile, prompt); err != nil {
+		return domain.ReviewReport{}, stageErr("reviewing", fmt.Errorf("review prompt: %w", err))
 	}
+	messages := prompt.Messages()
 	var report domain.ReviewReport
 	var lastErr error
 	for attempt := 0; attempt < jsonAttempts; attempt++ {
 		req := llm.Request{Messages: messages}
 		llm.ApplyProfile(&req, rv.profile)
+		started := e.clock.Now()
 		raw, usage, err := rv.prov.GenerateJSON(ctx, req, ReviewSchema())
 		if err != nil && !errors.Is(err, llm.ErrInvalidJSON) {
 			return domain.ReviewReport{}, stageErr("reviewing", err)
 		}
-		e.recordJSONUsage(ctx, info, domain.RoleReviewer, rv.profile.Model, prompt, raw, usage)
+		e.recordJSONUsage(ctx, info, domain.RoleReviewer, rv.profile, prompt, raw, usage, e.clock.Now().Sub(started))
 		if err != nil {
 			// The driver already retried once on output that is not JSON:
 			// another round here would double the paid calls.
@@ -131,7 +133,7 @@ func (e *Engine) review(ctx context.Context, j *job, rv reviewer, sc domain.Scen
 			return domain.ReviewReport{}, ctx.Err()
 		}
 		lastErr = err
-		messages = append(append([]llm.Message(nil), messages[:2]...), llm.Message{
+		messages = append(append([]llm.Message(nil), prompt.Messages()...), llm.Message{
 			Role:    llm.RoleUser,
 			Content: fmt.Sprintf("La risposta precedente non era valida (%s). Rispondi di nuovo con un unico oggetto JSON conforme allo schema.", reason(err)),
 		})
@@ -183,16 +185,21 @@ func parseReview(raw json.RawMessage, threshold float64, linked map[string]bool)
 
 // recordJSONUsage accounts a structured call; when the provider reports no
 // usage the cost is estimated from the prompt and the answer.
-func (e *Engine) recordJSONUsage(ctx context.Context, info domain.JobInfo, role domain.Role, model string, p Prompt, raw json.RawMessage, u llm.Usage) {
+func (e *Engine) recordJSONUsage(ctx context.Context, info domain.JobInfo, role domain.Role, profile domain.RoleProfile, p Prompt, raw json.RawMessage, u llm.Usage, d time.Duration) {
+	model := profile.Model
 	rec := domain.UsageRecord{
 		JobID: info.JobID, SceneID: info.SceneID, Role: role, Model: model,
 		TokensIn: u.InputTokens, TokensOut: u.OutputTokens, TokensCached: u.CachedTokens,
+		CacheWriteTokens: u.CacheWriteTokens, DurationMs: d.Milliseconds(),
 	}
 	if rec.TokensIn == 0 {
-		rec.TokensIn = EstimateTokensFor(model, p.System) + EstimateTokensFor(model, p.User) + 2*messageOverheadTokens
+		rec.TokensIn = EstimateTokensFor(model, p.System) + EstimateTokensFor(model, p.Stable) + EstimateTokensFor(model, p.User) + 2*messageOverheadTokens
+		if p.Stable != "" {
+			rec.TokensIn += messageOverheadTokens
+		}
 	}
 	if rec.TokensOut == 0 {
 		rec.TokensOut = EstimateTokensFor(model, string(raw))
 	}
-	e.recordUsage(context.WithoutCancel(ctx), info, rec)
+	e.recordUsage(context.WithoutCancel(ctx), info, profile, rec)
 }

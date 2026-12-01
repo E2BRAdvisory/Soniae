@@ -18,6 +18,7 @@ type chunkRec struct {
 
 func (r *chunkRec) Stage(string, string, Stage, int)                   {}
 func (r *chunkRec) Error(string, string, error)                        {}
+func (r *chunkRec) Usage(domain.UsageRecord)                           {}
 func (r *chunkRec) Report(string, string, string, domain.ReviewReport) {}
 func (r *chunkRec) Chunk(_, _, d, rs string) {
 	r.mu.Lock()

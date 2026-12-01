@@ -129,7 +129,7 @@ func TestGenerateJSONKeepsFallbackWhenStreaming(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, contentEvent(`{"score":4}`))
+		_, _ = io.WriteString(w, contentEvent(`{"score":4}`)+stopEvent)
 	}))
 	defer srv.Close()
 	c, closeIdle := newTestClient(srv, "")
@@ -340,7 +340,7 @@ func TestRedirectSameOriginFollowedWithLimit(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, contentEvent("ok"))
+		_, _ = io.WriteString(w, contentEvent("ok")+stopEvent)
 	}))
 	defer ok.Close()
 	c2, closeIdle2 := newTestClient(ok, "")

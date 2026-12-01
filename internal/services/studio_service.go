@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -231,6 +232,34 @@ func (s *StudioService) AcceptMerge(ctx context.Context, sceneID, baseRevisionID
 	})
 }
 
+// RestoreRevision makes the content of an older revision the current text:
+// it is appended as a new active human revision (history is never rewritten,
+// none is created when it equals the active one) and becomes the draft.
+// expectedActiveID is the active revision the caller saw; stale_base if it
+// changed. If the draft has autosaved edits not yet saved as a version, they
+// are first saved as a human revision (so they stay in the history) and the
+// restore follows it. A scene with a running job is
+// scene_busy; a revision of another scene is invalid_input.
+func (s *StudioService) RestoreRevision(ctx context.Context, sceneID, revisionID, expectedActiveID string) (AcceptMergeResult, error) {
+	// The busy check and the restore are not one critical section (the
+	// project lock is not reentrant-safe): a job that starts in between
+	// snapshots the restored text and its AcceptMerge sees stale_base.
+	if _, err := withEngine(s, func(e *engine.Engine) (struct{}, error) {
+		for _, j := range e.Jobs() {
+			if j.SceneID == sceneID && j.Status == domain.JobRunning {
+				return struct{}{}, fmt.Errorf("%w: scene %s", domain.ErrSceneBusy, sceneID)
+			}
+		}
+		return struct{}{}, nil
+	}); err != nil {
+		return AcceptMergeResult{}, err
+	}
+	return withStore(s.project, func(st *store.Store) (AcceptMergeResult, error) {
+		rev, draft, err := st.RestoreRevision(ctx, sceneID, revisionID, expectedActiveID)
+		return AcceptMergeResult{Revision: rev, Draft: draft}, err
+	})
+}
+
 // ApproveSceneResult is the outcome of ApproveScene.
 type ApproveSceneResult struct {
 	// Node is the approved scene.
@@ -265,6 +294,31 @@ func (s *StudioService) ListRevisionReviews(ctx context.Context, sceneID string)
 	})
 }
 
+// UsageSummary totals the LLM consumption of the open project per role,
+// provider and model for the calls made at or after sinceISO (RFC 3339; empty
+// means all of them). It feeds the Model Matrix window.
+func (s *StudioService) UsageSummary(ctx context.Context, sinceISO string) ([]domain.UsageTotals, error) {
+	var since time.Time
+	if v := strings.TrimSpace(sinceISO); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			return nil, invalid("since must be an RFC 3339 timestamp")
+		}
+		since = t
+	}
+	return withStore(s.project, func(st *store.Store) ([]domain.UsageTotals, error) {
+		return st.UsageSummary(ctx, since)
+	})
+}
+
+// RecentUsage lists the latest LLM calls of the open project, newest first.
+// limit defaults to 50 and is capped at 500.
+func (s *StudioService) RecentUsage(ctx context.Context, limit int) ([]domain.UsageEntry, error) {
+	return withStore(s.project, func(st *store.Store) ([]domain.UsageEntry, error) {
+		return st.RecentUsage(ctx, limit)
+	})
+}
+
 // ServiceShutdown refuses new jobs, cancels the running ones and waits for
 // them, then flushes the pending events.
 func (s *StudioService) ServiceShutdown() error {
@@ -293,6 +347,16 @@ func (l studioListener) Chunk(jobID, sceneID, delta, reasoningDelta string) {
 func (l studioListener) Report(jobID, sceneID, revisionID string, report domain.ReviewReport) {
 	l.q.push(EventReviewerReport, ReviewerReportEvent{
 		JobID: jobID, SceneID: sceneID, RevisionID: revisionID, Report: report,
+	})
+}
+
+// Usage emits soniae:usage (ADR 0011) for a call the engine has recorded.
+func (l studioListener) Usage(rec domain.UsageRecord) {
+	l.q.push(EventUsage, UsageEvent{
+		JobID: rec.JobID, SceneID: rec.SceneID, Role: rec.Role, ProviderID: rec.ProviderID, Model: rec.Model,
+		TokensIn: rec.TokensIn, TokensOut: rec.TokensOut, TokensCached: rec.TokensCached,
+		TokensCacheWrite: rec.CacheWriteTokens, TtftMs: rec.TTFTMs, DurationMs: rec.DurationMs,
+		At: time.Now().UTC(),
 	})
 }
 

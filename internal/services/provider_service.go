@@ -154,9 +154,7 @@ func normalizeBaseURL(raw string) (string, error) {
 }
 
 // SaveProvider creates (empty ID) or updates a provider. HasAPIKey in the
-// input is ignored: it only changes through SetAPIKey. Anthropic and Gemini
-// providers can be saved, but connection tests and discovery answer
-// unsupported_kind until their drivers exist (M7).
+// input is ignored: it only changes through SetAPIKey.
 func (s *ProviderService) SaveProvider(_ context.Context, in domain.ProviderConfig) (domain.ProviderConfig, error) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" {

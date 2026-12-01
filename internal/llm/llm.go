@@ -26,6 +26,11 @@ const (
 type Message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	// CacheBreakpoint marks the end of a stable prefix (system prompt, Bible):
+	// drivers with prompt caching (Anthropic, Gemini) cache everything up to
+	// and including this message. Other drivers ignore it, and it is never
+	// serialized.
+	CacheBreakpoint bool `json:"-"`
 }
 
 // Request is a provider-neutral generation request.
@@ -40,14 +45,23 @@ type Request struct {
 	// ReasoningEffort is "" (provider default, not sent), "none", "minimal",
 	// "low", "medium" or "high".
 	ReasoningEffort string
+	// ReasoningBudget is the thinking-token budget (0: none). Anthropic and
+	// Gemini use it as is; ApplyProfile leaves it 0 when the profile sets an
+	// explicit ReasoningEffort, so the effort wins (see RoleProfile).
+	ReasoningBudget int
 	Stop            []string
 }
 
 // Usage reports token consumption and latency.
 type Usage struct {
+	// InputTokens is the whole prompt, cached and cache-written tokens included.
 	InputTokens  int
 	OutputTokens int
+	// CachedTokens is the part of InputTokens served from a prompt cache.
 	CachedTokens int
+	// CacheWriteTokens is the part of InputTokens written to a prompt cache
+	// (Anthropic cache_creation_input_tokens).
+	CacheWriteTokens int
 	// TTFT is the time from sending the request to the first delta. It is only
 	// set on streamed usage.
 	TTFT time.Duration
@@ -85,6 +99,12 @@ type Provider interface {
 	Ping(ctx context.Context, model string) (domain.ConnectionTest, error)
 }
 
+// TokenCounter is implemented by drivers that can count the prompt tokens of a
+// request with a provider endpoint (Anthropic count_tokens, Gemini countTokens).
+type TokenCounter interface {
+	CountTokens(ctx context.Context, req Request) (int, error)
+}
+
 // Sentinel error kinds. Errors returned by drivers are *APIError values that
 // satisfy errors.Is against one of these.
 var (
@@ -100,7 +120,7 @@ var (
 	ErrReasoningExhausted = errors.New("the reasoning used up all the output tokens: raise MaxOutputTokens or set reasoningEffort to \"none\"")
 	ErrRoleNotConfigured  = errors.New("role not configured")
 	ErrProviderNotFound   = errors.New("provider not found")
-	ErrUnsupportedKind    = errors.New("provider kind not supported yet")
+	ErrUnsupportedKind    = errors.New("provider kind not supported")
 	// ErrKeyNotFound may be returned by a KeySource for an absent key; the
 	// registry treats it as an empty key.
 	ErrKeyNotFound = errors.New("api key not found")

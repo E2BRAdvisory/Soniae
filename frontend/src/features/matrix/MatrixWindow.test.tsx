@@ -168,14 +168,41 @@ describe("MatrixWindow: providers", () => {
     );
   });
 
-  it("marks Anthropic and Gemini as available later", async () => {
+  it("offers the Anthropic and Gemini presets with the right kind, endpoint and key hint", async () => {
+    ProviderService.ListProviders.mockResolvedValue([]);
     await open();
-    await selectProvider();
-    await userEvent.click(screen.getByRole("combobox", { name: "Tipo" }));
-    await userEvent.click(screen.getByRole("option", { name: "Anthropic" }));
-    expect(
-      screen.getAllByText(/Connessione disponibile in una versione successiva/).length,
-    ).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole("button", { name: "Nuovo provider" }));
+    expect(screen.queryByText(/richiede una chiave API/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Anthropic" }));
+    expect(screen.getByLabelText(/URL base/)).toHaveValue("https://api.anthropic.com");
+    expect(screen.getByLabelText(/Nome/)).toHaveValue("Anthropic");
+    expect(screen.getByRole("combobox", { name: "Tipo" })).toHaveTextContent("Anthropic");
+    expect(screen.getByText(/richiede una chiave API/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Google Gemini" }));
+    expect(screen.getByLabelText(/URL base/)).toHaveValue(
+      "https://generativelanguage.googleapis.com/v1beta",
+    );
+    expect(screen.getByLabelText(/Nome/)).toHaveValue("Google Gemini");
+    expect(screen.getByRole("combobox", { name: "Tipo" })).toHaveTextContent("Gemini");
+
+    await userEvent.click(screen.getByRole("button", { name: "Crea provider" }));
+    await waitFor(() =>
+      expect(ProviderService.SaveProvider).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "gemini",
+          baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+        }),
+      ),
+    );
+
+    // A local preset goes back to OpenAI-compatible and needs no key.
+    await userEvent.click(screen.getByRole("button", { name: "Nuovo provider" }));
+    await userEvent.click(screen.getByRole("button", { name: "Anthropic" }));
+    await userEvent.click(screen.getByRole("button", { name: "Ollama" }));
+    expect(screen.getByRole("combobox", { name: "Tipo" })).toHaveTextContent("OpenAI-compatible");
+    expect(screen.queryByText(/richiede una chiave API/)).not.toBeInTheDocument();
   });
 
   it("deletes after a confirmation that names the roles left without provider", async () => {
@@ -292,14 +319,41 @@ describe("MatrixWindow: discovery and connection test", () => {
     expect(await screen.findByText(/non è ancora supportato/)).toBeInTheDocument();
   });
 
-  it("disables discovery and test for providers whose driver does not exist yet", async () => {
+  it("enables discovery and test for Anthropic and Gemini providers", async () => {
     ProviderService.ListProviders.mockResolvedValue([
       providerConfig({ id: "a1", name: "Claude", kind: "anthropic" as never }),
+      providerConfig({ id: "g1", name: "Gemini cloud", kind: "gemini" as never }),
     ]);
+    ProviderService.DiscoverModels.mockResolvedValue([{ id: "claude-x", contextWindow: 200000 }]);
+    ProviderService.TestConnection.mockResolvedValue({ ok: true, ttftMs: 80, error: "" });
     await open();
     await selectProvider("Claude");
-    expect(screen.getByRole("button", { name: "Scopri modelli" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Prova connessione" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Scopri modelli" })).toBeEnabled();
+    expect(screen.queryByText(/versione successiva/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Scopri modelli" }));
+    expect(await screen.findByRole("table", { name: "Modelli scoperti" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Prova connessione" }));
+    expect(await screen.findByText(/primo token in 80 ms/)).toBeInTheDocument();
+
+    await selectProvider("Gemini cloud");
+    expect(screen.getByRole("button", { name: "Prova connessione" })).toBeEnabled();
+  });
+
+  it("keeps the last connection test in the store across selections", async () => {
+    ProviderService.ListProviders.mockResolvedValue([
+      OLLAMA,
+      providerConfig({ id: "p2", name: "Altro" }),
+    ]);
+    ProviderService.TestConnection.mockResolvedValue({ ok: true, ttftMs: 55, error: "" });
+    await open();
+    await selectProvider();
+    await userEvent.click(screen.getByRole("button", { name: "Prova connessione" }));
+    expect(await screen.findByText(/primo token in 55 ms/)).toBeInTheDocument();
+    expect(useMatrixStore.getState().lastTests["p1"]?.test.ttftMs).toBe(55);
+    await selectProvider("Altro");
+    expect(screen.queryByText(/primo token in 55 ms/)).not.toBeInTheDocument();
+    await selectProvider();
+    expect(screen.getByText(/primo token in 55 ms/)).toBeInTheDocument();
   });
 });
 
@@ -311,7 +365,9 @@ describe("MatrixWindow: role matrix", () => {
     expect(within(group("Writer")).getByLabelText("Temperature")).toHaveValue("0,75");
     expect(within(group("Reviewer")).getByLabelText("Temperature")).toHaveValue("0,15");
     expect(within(group("Summarizer")).getByLabelText("Finestra di contesto")).toHaveValue("8192");
-    expect(screen.getAllByText(/Sarà usato dal Revisore \(M5\)/)).toHaveLength(1);
+    expect(
+      screen.getByText("Valuta la bozza e produce il rapporto di revisione."),
+    ).toBeInTheDocument();
     await userEvent.click(
       within(group("Writer")).getByRole("combobox", { name: "Sforzo di ragionamento" }),
     );
@@ -492,21 +548,18 @@ describe("MatrixWindow: sync, warnings and listeners", () => {
     expect(await screen.findByRole("heading", { name: "Provider" })).toBeInTheDocument();
   });
 
-  it("shows the token usage placeholder", async () => {
-    await open();
-    expect(
-      screen.getByText("Consumo token: disponibile in una versione successiva."),
-    ).toBeInTheDocument();
-  });
-
   it("listens only to config changes: no menu, no flush; and releases it on unmount", async () => {
     const { unmount } = render(<MatrixWindow />);
     await screen.findByRole("heading", { name: "Provider" });
     expect(listenerCount(EVENTS.configChanged)).toBe(1);
     expect(listenerCount(EVENTS.menu)).toBe(0);
     expect(listenerCount(EVENTS.appFlush)).toBe(0);
-    expect(listenerCount(EVENTS.projectChanged)).toBe(0);
+    // Besides config: live usage and the project change that reloads it.
+    expect(listenerCount(EVENTS.usage)).toBe(1);
+    expect(listenerCount(EVENTS.projectChanged)).toBe(1);
     unmount();
     expect(listenerCount(EVENTS.configChanged)).toBe(0);
+    expect(listenerCount(EVENTS.usage)).toBe(0);
+    expect(listenerCount(EVENTS.projectChanged)).toBe(0);
   });
 });

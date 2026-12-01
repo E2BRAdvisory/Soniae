@@ -44,5 +44,15 @@ Inoltre i modelli OpenAI recenti rifiutano `max_tokens` (vogliono `max_completio
 - Con un modello thinking locale e effort vuoto, la prima generazione può fallire con `reasoning_exhausted`: l'interfaccia deve proporre `none` o più token.
 - Con un modello che rifiuta un parametro ogni richiesta può costare un tentativo in più, finché il registro non riusa i driver.
 - L'adattamento riconosce il rifiuto dal testo dell'errore del server (parole come «unsupported»): un server con messaggi atipici può non essere riconosciuto e restituisce `provider_bad_request`.
-- I driver Anthropic e Gemini non esistono ancora (previsti in M7): il loro uso di budget ed effort sarà da decidere allora.
 - Verificato solo con Ollama reale; l'adattamento ai modelli OpenAI è provato con server simulati.
+
+## Driver Anthropic e Gemini (M7)
+
+Dal M7 i driver Anthropic e Gemini sono nel codice ([ADR 0018](0018-driver-anthropic-gemini-cache-consumo.md)). A differenza delle API OpenAI-compatible, questi due accettano un budget in token: `Request.ReasoningBudget` (`internal/llm/llm.go`) porta quello del profilo.
+
+- **Precedenza** (`llm.ApplyProfile`, `thinkingBudgetFor` in `internal/llm/driver_common.go`). Un `reasoningEffort` esplicito vince sempre: `ReasoningBudget` della richiesta resta 0 e Anthropic e Gemini ricavano il budget dall'effort. Se l'effort è vuoto, la richiesta porta il `reasoningBudget` esatto del profilo (e, per l'OpenAI-compatible, l'effort ricavato da esso come prima). Nei driver, `none` spegne il thinking, un budget positivo vince su un effort ricavato, altrimenti si usa la tabella sotto.
+- **Effort e budget.** `none` spegne il thinking. `minimal` 1024, `low` 2048, `medium` 8192, `high` 16384 token. Effort e budget entrambi vuoti: non si invia nulla.
+- **Anthropic.** Con thinking attivo il budget è almeno 1024 e **minore di `max_tokens`** (`budget_tokens < max_tokens`): si limita a `max_tokens − 1`. `max_tokens` non si alza mai (è la riserva di output già calcolata dal packer); se `max_tokens` è 1024 o meno non resta spazio per il minimo e il thinking resta spento. Con il thinking attivo `temperature` e `top_p` si omettono (l'API li rifiuta); senza, `temperature` è limitata a 0–1 e, se un modello rifiuta `temperature` con `top_p`, il driver ripete una volta senza `top_p` e lo ricorda per modello. Se `MaxOutputTokens` vale 0, `max_tokens` è 4096 (campo obbligatorio dell'API). Le chiamate JSON usano un tool forzato e **non** usano il thinking.
+- **Gemini.** Il budget inviato è `min(budget, MaxTokens/2)`, perché i token di thinking contano nel limite di output e metà resta alla risposta; `includeThoughts` è vero solo se il budget è positivo. Con effort `none` si invia `thinkingBudget: 0`. Un modello che rifiuta `thinkingConfig` lo ottiene omesso (ricordato per modello).
+- **`reasoning_exhausted`** vale anche per questi driver: fine per lunghezza, thinking ricevuto e nessun testo.
+- Da verificare con provider reali: tutto è provato solo con server simulati (`httptest`).

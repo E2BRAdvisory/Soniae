@@ -252,7 +252,7 @@ func rejectsReasoningEffort(err error) bool {
 func (c *OpenAI) chatBody(req Request, ad adaptation) map[string]any {
 	m := map[string]any{
 		"model":          req.Model,
-		"messages":       req.Messages,
+		"messages":       mergeAdjacentMessages(req.Messages),
 		"stream":         true,
 		"stream_options": map[string]any{"include_usage": true},
 	}
@@ -489,7 +489,7 @@ func (c *OpenAI) stream(ctx context.Context, req Request, mutate func(map[string
 		}
 
 		sr := newSSEReader(br)
-		sawEvent := false
+		sawEvent, sawDone := false, false
 	loop:
 		for {
 			ev, err := sr.Next(ctx)
@@ -505,6 +505,7 @@ func (c *OpenAI) stream(ctx context.Context, req Request, mutate func(map[string
 				continue
 			}
 			if data == "[DONE]" {
+				sawDone = true
 				break loop
 			}
 			if ev.Event == "error" {
@@ -541,6 +542,14 @@ func (c *OpenAI) stream(ctx context.Context, req Request, mutate func(map[string
 			yield(Chunk{}, &APIError{Kind: ErrEmptyResponse, Message: "the stream ended without any data"})
 			return
 		}
+		if !sawDone && finishWhy == "" {
+			// EOF with neither [DONE] nor a finish_reason: the connection dropped.
+			if text, think := tp.flush(); !emit(text, think) {
+				return
+			}
+			yield(Chunk{}, errTruncated())
+			return
+		}
 		finish()
 	}
 }
@@ -549,28 +558,7 @@ func (c *OpenAI) stream(ctx context.Context, req Request, mutate func(map[string
 
 // Ping implements Provider.
 func (c *OpenAI) Ping(ctx context.Context, model string) (domain.ConnectionTest, error) {
-	ctx, cancel := context.WithTimeout(ctx, pingTimeout)
-	defer cancel()
-	start := time.Now()
-	req := Request{
-		Model:     model,
-		Messages:  []Message{{Role: RoleUser, Content: "Reply with one word."}},
-		MaxTokens: 8,
-		// Some models only accept the default temperature: a ping has no use for it.
-		OmitTemperature: true,
-	}
-	for ch, err := range c.Stream(ctx, req) {
-		if err != nil {
-			if parent := ctx.Err(); parent != nil && !errors.Is(parent, context.DeadlineExceeded) {
-				return domain.ConnectionTest{}, parent
-			}
-			return domain.ConnectionTest{Error: pingMessage(err)}, nil
-		}
-		if ch.Delta != "" || ch.ReasoningDelta != "" {
-			return domain.ConnectionTest{OK: true, TTFTMs: time.Since(start).Milliseconds()}, nil
-		}
-	}
-	return domain.ConnectionTest{Error: "the model returned no tokens"}, nil
+	return pingStream(ctx, c.Stream, model)
 }
 
 func pingMessage(err error) string {
@@ -822,7 +810,7 @@ func (c *OpenAI) completeJSON(ctx context.Context, req Request, schema JSONSchem
 		default:
 			body["response_format"] = map[string]any{"type": "json_object"}
 			instr := Message{Role: RoleSystem, Content: "Reply with a single JSON object that conforms to this JSON Schema, with no text outside the JSON:\n" + string(schema.Schema)}
-			body["messages"] = append([]Message{instr}, req.Messages...)
+			body["messages"] = mergeAdjacentMessages(append([]Message{instr}, req.Messages...))
 		}
 	}
 	var (

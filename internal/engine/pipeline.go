@@ -325,7 +325,7 @@ func (e *Engine) runPipeline(ctx context.Context, j *job) error {
 			return fmt.Errorf("assembling: resolve reviewer: %w", err)
 		}
 	}
-	prompt, report, err := Pack(sc, profile)
+	prompt, report, err := e.packCounted(ctx, prov, sc, profile, nil)
 	if err != nil {
 		return fmt.Errorf("assembling: %w", err)
 	}
@@ -351,7 +351,7 @@ func (e *Engine) runPipeline(ctx context.Context, j *job) error {
 		if snap.ContentMD != sc.Draft.ContentMD {
 			return fmt.Errorf("assembling: %w: the draft changed while the job was starting", domain.ErrDraftConflict)
 		}
-		prompt, report, err = Pack(sc, profile)
+		prompt, report, err = e.packCounted(ctx, prov, sc, profile, nil)
 		if err != nil {
 			return fmt.Errorf("assembling: %w", err)
 		}
@@ -366,7 +366,7 @@ func (e *Engine) runPipeline(ctx context.Context, j *job) error {
 
 	// Writing.
 	e.setStage(j, StageWriting, 0)
-	gen := generation{prov: prov, profile: profile, author: domain.AuthorWriterAI, prompt: prompt, promptTokens: report.PromptTokens}
+	gen := generation{prov: prov, profile: profile, author: domain.AuthorWriterAI, prompt: prompt, promptTokens: report.Tokens()}
 	rev, text, err := e.generate(ctx, j, gen, "writing")
 	if err != nil {
 		return err
@@ -395,11 +395,11 @@ func (e *Engine) runPipeline(ctx context.Context, j *job) error {
 		e.setStage(j, StageRefining, iteration+1)
 		rsc := sc
 		rsc.Draft.ContentMD = text
-		rprompt, rreport, err := PackRefine(rsc, profile, refineDirectives(rep))
+		rprompt, rreport, err := e.packCounted(ctx, prov, rsc, profile, refineDirectives(rep))
 		if err != nil {
 			return stageErr("refining", err)
 		}
-		gen = generation{prov: prov, profile: profile, author: domain.AuthorRefineAI, prompt: rprompt, promptTokens: rreport.PromptTokens}
+		gen = generation{prov: prov, profile: profile, author: domain.AuthorRefineAI, prompt: rprompt, promptTokens: rreport.Tokens()}
 		if rev, text, err = e.generate(ctx, j, gen, "refining"); err != nil {
 			return err
 		}
@@ -436,10 +436,7 @@ type generation struct {
 // as a partial revision (ADR 0015).
 func (e *Engine) generate(ctx context.Context, j *job, g generation, stage string) (domain.Revision, string, error) {
 	info := j.snapshot()
-	req := llm.Request{Messages: []llm.Message{
-		{Role: llm.RoleSystem, Content: g.prompt.System},
-		{Role: llm.RoleUser, Content: g.prompt.User},
-	}}
+	req := llm.Request{Messages: g.prompt.Messages()}
 	llm.ApplyProfile(&req, g.profile)
 
 	res, err := e.stream(ctx, g.prov, req, info)
@@ -468,23 +465,30 @@ func (e *Engine) generate(ctx context.Context, j *job, g generation, stage strin
 	usage := domain.UsageRecord{
 		JobID: info.JobID, SceneID: info.SceneID, Role: domain.RoleWriter, Model: g.profile.Model,
 		TokensIn: g.promptTokens, TokensOut: EstimateTokensFor(g.profile.Model, text), TTFTMs: res.ttft.Milliseconds(),
+		DurationMs: res.duration.Milliseconds(),
 	}
 	if u := res.usage; u != nil {
 		usage.TokensIn, usage.TokensOut, usage.TokensCached = u.InputTokens, u.OutputTokens, u.CachedTokens
+		usage.CacheWriteTokens = u.CacheWriteTokens
 		if u.TTFT > 0 {
 			usage.TTFTMs = u.TTFT.Milliseconds()
 		}
 	}
-	e.recordUsage(wctx, info, usage)
+	e.recordUsage(wctx, info, g.profile, usage)
 	return rev, text, nil
 }
 
-// recordUsage accounts an LLM call. The revision or report is already saved:
-// losing the accounting must not fail the job.
-func (e *Engine) recordUsage(ctx context.Context, info domain.JobInfo, u domain.UsageRecord) {
+// recordUsage accounts an LLM call: it fills the provider from the profile of
+// the role, saves the record and tells the Listener. The revision or report
+// is already saved: losing the accounting must not fail the job, and the
+// Listener hears about the consumption even when saving it failed (the
+// tokens were spent).
+func (e *Engine) recordUsage(ctx context.Context, info domain.JobInfo, profile domain.RoleProfile, u domain.UsageRecord) {
+	u.ProviderID = profile.ProviderID
 	if err := e.sink.RecordUsage(ctx, u); err != nil {
 		slog.Warn("record llm usage failed", "job", info.JobID, "role", u.Role, "error", err)
 	}
+	e.lst.Usage(u)
 }
 
 // savePartial stores the text of an interrupted stream as a non-active
@@ -513,10 +517,11 @@ func (e *Engine) savePartial(ctx context.Context, j *job, author domain.AuthorTy
 }
 
 type streamResult struct {
-	text   string
-	usage  *llm.Usage
-	finish string
-	ttft   time.Duration
+	text     string
+	usage    *llm.Usage
+	finish   string
+	ttft     time.Duration
+	duration time.Duration
 }
 
 // stream consumes the provider stream, feeding the Batcher. The pending
@@ -530,9 +535,12 @@ func (e *Engine) stream(ctx context.Context, prov llm.Provider, req llm.Request,
 	)
 	batch := NewBatcher(e.clock, BatchInterval, e.lst, info.JobID, info.SceneID)
 	defer batch.Flush()
-	defer func() { res.text = sb.String() }()
-
 	started := e.clock.Now()
+	defer func() {
+		res.text = sb.String()
+		res.duration = e.clock.Now().Sub(started)
+	}()
+
 	for ch, err := range prov.Stream(ctx, req) {
 		if err != nil {
 			return res, err

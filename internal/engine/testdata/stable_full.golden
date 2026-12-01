@@ -1,0 +1,23 @@
+## Schede della Story Bible collegate alla scena
+
+<scheda nome="Anna" categoria="personaggio">
+La protagonista.
+
+Dettagli: {"eta":30,"occhi":"verdi"}
+</scheda>
+
+<scheda nome="La torre" categoria="luogo">
+Alta e storta.
+</scheda>
+
+<scheda nome="Il patto" categoria="lore">
+Antico accordo.
+</scheda>
+
+<scheda nome="Anno 1" categoria="cronologia">
+L'inizio.
+</scheda>
+
+<scheda nome="Anno 2" categoria="cronologia">
+La crescita.
+</scheda>

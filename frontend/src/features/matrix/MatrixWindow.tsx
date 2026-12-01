@@ -1,25 +1,37 @@
 import { useEffect } from "react";
-import { Alert, Box, Button, Container, Paper, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Container, Stack, Typography } from "@mui/material";
 import { EVENTS, onEvent } from "../../lib/events";
 import { useMatrixStore } from "../../stores/matrixStore";
+import { useUsageStore } from "../../stores/usageStore";
+import { CritiquePanel } from "./CritiquePanel";
 import { ProviderPanel } from "./ProviderPanel";
 import { RolesPanel } from "./RolesPanel";
+import { UsagePanel } from "./UsagePanel";
 
 /**
- * Subscribes the Model Matrix window to soniae:config:changed and loads the
- * state. This window is a separate WebView with no drafts: it does not listen to
+ * Subscribes the Model Matrix window to soniae:config:changed (providers and
+ * roles), soniae:usage (live token consumption) and soniae:project:changed (the
+ * consumption belongs to the open project), and loads the state. At start every
+ * provider is also verified once. This window is a separate WebView with no drafts: it does not listen to
  * soniae:menu (Main Studio actions) nor to soniae:app:flush (only the window with
  * the editor answers it, or the app could close before the draft is saved).
  */
 function useMatrixEvents(): void {
   useEffect(() => {
     const store = useMatrixStore.getState();
-    const off = onEvent(EVENTS.configChanged, () => void useMatrixStore.getState().load());
-    void store.load();
+    const usage = useUsageStore.getState();
+    const offs = [
+      onEvent(EVENTS.configChanged, () => void useMatrixStore.getState().load()),
+      onEvent(EVENTS.usage, (ev) => useUsageStore.getState().applyEvent(ev)),
+      onEvent(EVENTS.projectChanged, () => void useUsageStore.getState().load()),
+    ];
+    void store.load().then(() => store.checkProviders());
     void store.loadWarnings();
+    void usage.start();
     return () => {
-      off();
+      offs.forEach((off) => off());
       useMatrixStore.getState().reset();
+      useUsageStore.getState().reset();
     };
   }, []);
 }
@@ -68,19 +80,8 @@ export function MatrixWindow() {
             <>
               <ProviderPanel />
               {matrix && <RolesPanel matrix={matrix} />}
-              <Paper
-                variant="outlined"
-                component="section"
-                aria-labelledby="usage-title"
-                sx={{ p: 2 }}
-              >
-                <Typography id="usage-title" variant="subtitle1" component="h2">
-                  Consumo token
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  Consumo token: disponibile in una versione successiva.
-                </Typography>
-              </Paper>
+              <UsagePanel />
+              <CritiquePanel />
             </>
           )}
         </Stack>

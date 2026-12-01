@@ -132,6 +132,12 @@ func renderUser(d userData) (string, error) {
 	return render("writer_user.tmpl", d)
 }
 
+// renderStable renders the stable part of the Writer prompt (the Bible cards
+// tagged on the scene); "" when there are none.
+func renderStable(d userData) (string, error) {
+	return render("writer_stable.tmpl", d)
+}
+
 // reviewerSystemData feeds reviewer_system.tmpl.
 type reviewerSystemData struct {
 	Threshold string
@@ -180,6 +186,13 @@ func renderReviewerSystem(m domain.ProjectMeta, s domain.ProjectSettings) (strin
 
 func renderReviewerUser(d reviewerUserData) (string, error) {
 	return render("reviewer_user.tmpl", d)
+}
+
+// renderReviewerStable renders the Bible cards (or the note that there are
+// none), the part of the Reviewer prompt that does not change between the
+// reviews of Auto-Refine.
+func renderReviewerStable(d reviewerUserData) (string, error) {
+	return render("reviewer_stable.tmpl", d)
 }
 
 // summarizerData feeds the summarizer templates.

@@ -18,6 +18,16 @@ TR-04 fissa quattro eventi push Go → React con payload definiti. Serve che nom
 - `frontend/src/lib/events.ts` espone `EVENTS` e `onEvent<E>()` tipizzato. I binding in `frontend/src/bindings` non si editano a mano.
 - Nome e payload degli eventi sono un contratto: si cambiano insieme, lato Go e lato TS.
 
+### Aggiornamento M7: `soniae:usage`
+
+Dal M7 il contratto ha un quinto evento di pipeline (`internal/services/events.go`), registrato con `RegisterEvent` come gli altri.
+
+| Evento | Payload | Quando |
+| --- | --- | --- |
+| `soniae:usage` | `UsageEvent` `{ jobId, sceneId, role, providerId, model, tokensIn, tokensOut, tokensCached, tokensCacheWrite, ttftMs, durationMs, at }` | Dopo ogni chiamata a un LLM del motore (Writer, Reviewer, Summarizer), anche se la scrittura in `llm_usage` è fallita. Solo conteggi e tempi, mai prompt o chiavi. Serve al consumo in tempo reale della Model Matrix. |
+
+L'evento passa dalla stessa coda degli altri eventi di pipeline (`Listener.Usage`). `TestCritique` non lo emette. Gli eventi applicativi (`soniae:menu`, `soniae:ui:prefs` e gli altri) sono in [ADR 0013](0013-eventi-applicativi-menu-chiusura.md).
+
 ## Alternative considerate
 
 - Eventi senza tipo con payload `any`: nessun controllo a compile time.

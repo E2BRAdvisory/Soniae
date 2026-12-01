@@ -50,6 +50,14 @@ func TestGoldenSystemMinimal(t *testing.T) {
 	golden(t, "system_minimal", p.System)
 }
 
+func TestGoldenStableFull(t *testing.T) {
+	p, _, err := Pack(baseContext(), profile(100000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "stable_full", p.Stable)
+}
+
 func TestGoldenUserFull(t *testing.T) {
 	sc := baseContext()
 	sc.Draft.ContentMD = "Anna guardò la torre.\n\nPoi entrò."

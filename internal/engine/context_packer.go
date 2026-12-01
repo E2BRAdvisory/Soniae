@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/efremropelato/soniae/internal/domain"
+	"github.com/efremropelato/soniae/internal/llm"
 )
 
 // Token estimation (ADR 0009): characters (runes) per token depend on the
@@ -82,12 +83,33 @@ func EstimateTokensFor(model, s string) int {
 	return (num + den - 1) / den
 }
 
-// Prompt is the packed context of a scene: the Writer system message (the
-// profile's custom system prompt is added later by llm.ApplyProfile) and the
-// user message.
+// Prompt is the packed context of a scene: the system message (the
+// profile's custom system prompt is added later by llm.ApplyProfile), the
+// stable part and the variable part of the user message.
+//
+// Stable holds what does not change between the calls of a job (the Bible
+// cards tagged on the scene) and is sent as its own user message, marked as
+// the end of the cacheable prefix; User holds everything that varies
+// (summaries, tail, current text, beat, directives). Two consecutive user
+// messages are accepted by every driver (the Anthropic one merges them into
+// one turn), so the prefix [system, Stable] is byte-identical across the
+// refine passes and the providers with prompt caching reuse it. Stable may be
+// empty: the message is then omitted.
 type Prompt struct {
 	System string
+	Stable string
 	User   string
+}
+
+// Messages returns the chat messages of the prompt, in order: system, the
+// stable user message with the cache breakpoint (when there is one) and the
+// variable user message.
+func (p Prompt) Messages() []llm.Message {
+	msgs := []llm.Message{{Role: llm.RoleSystem, Content: p.System}}
+	if p.Stable != "" {
+		msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: p.Stable, CacheBreakpoint: true})
+	}
+	return append(msgs, llm.Message{Role: llm.RoleUser, Content: p.User})
 }
 
 // Kinds of excluded context in PackReport.
@@ -167,8 +189,16 @@ type PackReport struct {
 	SystemTokens int
 	UserTokens   int
 	// PromptTokens is the estimate of the whole request prompt: custom
-	// system prompt, system, user and the message framing.
+	// system prompt, system, stable and variable user messages and the
+	// message framing.
 	PromptTokens int
+	// CountedTokens is the prompt size reported by the provider's token
+	// counter (llm.TokenCounter) for the final payload; 0 when the provider
+	// has no counter or the count failed.
+	CountedTokens int
+	// Repacked is true when the counted size exceeded the budget and the
+	// prompt was packed again with a smaller budget.
+	Repacked bool
 	// TailTokens is the estimated cost of the tail of the previous scene.
 	TailTokens int
 	// Sections breaks the prompt and the reserve down by section.
@@ -210,7 +240,7 @@ func (r PackReport) Trimmed() bool { return len(r.Excluded) > 0 }
 // cards. A missing beat is domain.ErrInvalidInput. The result depends only
 // on the arguments.
 func Pack(sc domain.SceneContext, p domain.RoleProfile) (Prompt, PackReport, error) {
-	return pack(sc, p, nil)
+	return pack(sc, p, nil, 0)
 }
 
 // PackRefine is Pack for a refine pass: sc.Draft.ContentMD must hold the
@@ -218,10 +248,13 @@ func Pack(sc domain.SceneContext, p domain.RoleProfile) (Prompt, PackReport, err
 // directives are never cut; when they do not fit, the error is
 // domain.ErrContextOverflow like for any other uncuttable part.
 func PackRefine(sc domain.SceneContext, p domain.RoleProfile, directives []string) (Prompt, PackReport, error) {
-	return pack(sc, p, directives)
+	return pack(sc, p, directives, 0)
 }
 
-func pack(sc domain.SceneContext, p domain.RoleProfile, directives []string) (Prompt, PackReport, error) {
+// pack is Pack with a budget smaller by reduce tokens (the engine passes it
+// when the provider's token counter says the estimate was too low).
+// PackReport.BudgetTokens keeps reporting the budget of the profile.
+func pack(sc domain.SceneContext, p domain.RoleProfile, directives []string, reduce int) (Prompt, PackReport, error) {
 	beat := strings.TrimSpace(sc.Scene.BeatPrompt)
 	if beat == "" {
 		return Prompt{}, PackReport{}, fmt.Errorf("%w: the scene has no beat: write what happens in the scene before generating", domain.ErrInvalidInput)
@@ -247,13 +280,23 @@ func pack(sc domain.SceneContext, p domain.RoleProfile, directives []string) (Pr
 
 	st := newPackState(p.Model, sc, beat)
 	st.directives = directives
+	// The Bible cards are never cut, so the stable message is rendered once.
+	stable, err := renderStable(st.data())
+	if err != nil {
+		return Prompt{}, PackReport{}, err
+	}
+	stableTokens := 0
+	if stable != "" {
+		stableTokens = EstimateTokensFor(p.Model, stable) + messageOverheadTokens
+	}
+	budget := rep.BudgetTokens - max(reduce, 0)
 	for {
 		user, err := renderUser(st.data())
 		if err != nil {
 			return Prompt{}, PackReport{}, err
 		}
-		rep.UserTokens = EstimateTokensFor(p.Model, user) + messageOverheadTokens
-		if rep.SystemTokens+rep.UserTokens <= rep.BudgetTokens {
+		rep.UserTokens = EstimateTokensFor(p.Model, user) + messageOverheadTokens + stableTokens
+		if rep.SystemTokens+rep.UserTokens <= budget {
 			rep.PromptTokens = rep.CustomSystemTokens + rep.SystemTokens + rep.UserTokens
 			rep.ParagraphsIncluded = len(st.tail)
 			rep.SummariesIncluded = len(st.summaries) + len(st.sceneSummaries)
@@ -264,7 +307,7 @@ func pack(sc domain.SceneContext, p domain.RoleProfile, directives []string) (Pr
 			if err != nil {
 				return Prompt{}, PackReport{}, err
 			}
-			return Prompt{System: system, User: user}, rep, nil
+			return Prompt{System: system, Stable: stable, User: user}, rep, nil
 		}
 		if !st.cut() {
 			secs, _ := st.sections(&rep)
@@ -276,7 +319,7 @@ func pack(sc domain.SceneContext, p domain.RoleProfile, directives []string) (Pr
 			}
 			return Prompt{}, PackReport{}, fmt.Errorf(
 				"%w: the system prompt, the beat, the current text and the %d tagged Bible entries need about %d tokens (Bible cards alone %d) but the budget is %d (window %d, output reserve %d, custom system prompt %d)",
-				domain.ErrContextOverflow, len(st.bible), rep.SystemTokens+rep.UserTokens, bible, rep.BudgetTokens,
+				domain.ErrContextOverflow, len(st.bible), rep.SystemTokens+rep.UserTokens, bible, budget,
 				rep.ContextWindow, rep.OutputReserveTokens, rep.CustomSystemTokens)
 		}
 	}
@@ -411,8 +454,9 @@ func (st *packState) cut() bool {
 }
 
 // sections breaks the packed prompt down by section. The cost of each part
-// is measured by rendering the user message without the other parts, so the
-// figures include the section headings and may not add up exactly.
+// is measured by rendering the user message without the other parts (the
+// Bible cards by rendering the stable message), so the figures include the
+// section headings and may not add up exactly.
 func (st *packState) sections(rep *PackReport) ([]SectionUsage, error) {
 	full := st.data()
 	cost := func(d userData) (int, error) {
@@ -423,7 +467,7 @@ func (st *packState) sections(rep *PackReport) ([]SectionUsage, error) {
 		return EstimateTokensFor(st.model, u), nil
 	}
 	bare := full
-	bare.Bible, bare.Summaries, bare.SceneSummaries, bare.PrevParagraphs, bare.PrevTitle = nil, nil, nil, nil, ""
+	bare.Summaries, bare.SceneSummaries, bare.PrevParagraphs, bare.PrevTitle = nil, nil, nil, ""
 	base, err := cost(bare)
 	if err != nil {
 		return nil, err
@@ -434,10 +478,11 @@ func (st *packState) sections(rep *PackReport) ([]SectionUsage, error) {
 		n, err := cost(d)
 		return max(n-base, 0), err
 	}
-	bible, err := part(func(d *userData) { d.Bible = full.Bible })
+	stable, err := renderStable(full)
 	if err != nil {
 		return nil, err
 	}
+	bible := EstimateTokensFor(st.model, stable)
 	sums, err := part(func(d *userData) { d.Summaries, d.SceneSummaries = full.Summaries, full.SceneSummaries })
 	if err != nil {
 		return nil, err

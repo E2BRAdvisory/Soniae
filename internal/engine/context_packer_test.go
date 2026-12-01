@@ -141,8 +141,11 @@ func TestPackSectionOrderAndCurrentText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(p.Stable, "## Schede della Story Bible") || strings.Contains(p.User, "## Schede della Story Bible") {
+		t.Fatalf("the Bible cards belong to the stable message only:\nstable: %s\nuser: %s", p.Stable, p.User)
+	}
 	idx := func(s string) int { return strings.Index(p.User, s) }
-	order := []string{"## Riassunti dei capitoli precedenti", "## Schede della Story Bible", "## Fine della scena precedente", "## Testo attuale della scena", "## Beat della scena"}
+	order := []string{"## Riassunti dei capitoli precedenti", "## Fine della scena precedente", "## Testo attuale della scena", "## Beat della scena"}
 	last := -1
 	for _, h := range order {
 		i := idx(h)
@@ -276,7 +279,7 @@ func TestPackNeverCutsTaggedBible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.BibleIncluded != len(sc.Bible) || strings.Count(p.User, "<scheda ") != len(sc.Bible) {
+	if rep.BibleIncluded != len(sc.Bible) || strings.Count(p.Stable, "<scheda ") != len(sc.Bible) {
 		t.Fatalf("Bible entries cut: %+v", rep)
 	}
 	if rep.ParagraphsIncluded != 0 || rep.SummariesIncluded != 0 {
@@ -503,7 +506,7 @@ func TestPromptDataBlocksAreDelimitedAndEscaped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := p.User
+	u := p.Stable + "\n\n" + p.User
 	for _, tag := range []string{"scheda", "testo_attuale", "beat", "scena_precedente", "riassunto"} {
 		if o, c := strings.Count(u, "<"+tag), strings.Count(u, "</"+tag+">"); o != c {
 			t.Errorf("tag %s: %d opening vs %d closing", tag, o, c)

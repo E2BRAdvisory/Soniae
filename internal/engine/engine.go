@@ -84,6 +84,10 @@ type Listener interface {
 	// Report delivers the Reviewer report of a revision, already saved and
 	// normalized (verdict recomputed, foreign Bible IDs cleared).
 	Report(jobID, sceneID, revisionID string, report domain.ReviewReport)
+	// Usage is called after every LLM call, once the consumption is known
+	// (whether or not saving it in llm_usage succeeded: the tokens were spent).
+	// It is called from the job goroutine and must not block.
+	Usage(rec domain.UsageRecord)
 	// Error is called at most once per job, when it fails or is canceled
 	// (err then matches context.Canceled).
 	Error(jobID, sceneID string, err error)
@@ -111,4 +115,5 @@ type nopListener struct{}
 func (nopListener) Stage(string, string, Stage, int)                   {}
 func (nopListener) Chunk(string, string, string, string)               {}
 func (nopListener) Report(string, string, string, domain.ReviewReport) {}
+func (nopListener) Usage(domain.UsageRecord)                           {}
 func (nopListener) Error(string, string, error)                        {}

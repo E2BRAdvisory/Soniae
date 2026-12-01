@@ -357,6 +357,14 @@ type listenerRec struct {
 	errs    []error
 	chunks  []chunkEvt
 	reports []reportEvt
+	usages  []domain.UsageRecord
+}
+
+func (l *listenerRec) Usage(u domain.UsageRecord) {
+	l.log.add("lst-usage")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.usages = append(l.usages, u)
 }
 
 func (l *listenerRec) Stage(_, _ string, s Stage, it int) {
@@ -540,14 +548,22 @@ func TestWriterRequestUsesProfileAndPackedPrompt(t *testing.T) {
 	if req.Model != "model-w" || req.Temperature != 0.75 || req.MaxTokens != 1000 {
 		t.Fatalf("request: %+v", req)
 	}
-	// ApplyProfile prepends the custom system prompt: custom, packed system, user.
-	if len(req.Messages) != 3 || req.Messages[0].Content != "Custom rules." || req.Messages[1].Role != llm.RoleSystem || req.Messages[2].Role != llm.RoleUser {
+	// ApplyProfile prepends the custom system prompt: custom, packed system,
+	// stable user message (Bible cards, cache breakpoint), variable user message.
+	if len(req.Messages) != 4 || req.Messages[0].Content != "Custom rules." || req.Messages[1].Role != llm.RoleSystem ||
+		req.Messages[2].Role != llm.RoleUser || req.Messages[3].Role != llm.RoleUser {
 		t.Fatalf("messages: %+v", req.Messages)
 	}
 	if strings.Count(req.Messages[1].Content, "Custom rules.") != 0 {
 		t.Fatal("custom system prompt duplicated in the packed system prompt")
 	}
-	if !strings.Contains(req.Messages[2].Content, "Anna torna alla torre.") {
+	if !req.Messages[2].CacheBreakpoint || req.Messages[0].CacheBreakpoint || req.Messages[1].CacheBreakpoint || req.Messages[3].CacheBreakpoint {
+		t.Fatalf("only the stable message carries the cache breakpoint: %+v", req.Messages)
+	}
+	if !strings.Contains(req.Messages[2].Content, "<scheda nome=\"Anna\"") || strings.Contains(req.Messages[3].Content, "<scheda") {
+		t.Fatalf("the Bible cards belong to the stable message:\n%s\n---\n%s", req.Messages[2].Content, req.Messages[3].Content)
+	}
+	if !strings.Contains(req.Messages[3].Content, "Anna torna alla torre.") {
 		t.Fatalf("beat missing from the user prompt")
 	}
 }

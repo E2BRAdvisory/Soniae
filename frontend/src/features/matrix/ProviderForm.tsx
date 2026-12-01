@@ -19,8 +19,8 @@ import { ProviderKind } from "../../lib/backend";
 import { isFailure, useMatrixStore } from "../../stores/matrixStore";
 import {
   KIND_OPTIONS,
-  LATER_KIND_NOTE,
   PRESETS,
+  requiresApiKey,
   validateProviderForm,
   type ProviderForm as Form,
   type ProviderFormErrors,
@@ -78,7 +78,7 @@ export function ProviderForm({
     setSaved(false);
     setForm((f) => ({ ...f, ...p }));
   };
-  const kind = KIND_OPTIONS.find((k) => k.value === form.kind);
+  const needsKey = !provider?.hasApiKey && requiresApiKey(form.kind, form.baseUrl);
 
   const onSave = async () => {
     const e = validateProviderForm(form);
@@ -150,7 +150,7 @@ export function ProviderForm({
                 patch({
                   name: p.name,
                   baseUrl: p.baseUrl,
-                  kind: ProviderKind.ProviderOpenAICompatible,
+                  kind: p.kind,
                 })
               }
             />
@@ -178,10 +178,10 @@ export function ProviderForm({
             </MenuItem>
           ))}
         </TextField>
-        {kind?.later && (
+        {needsKey && (
           <Alert severity="info" role="note">
-            {LATER_KIND_NOTE} Puoi salvare il provider, ma prova e scoperta dei modelli non
-            funzioneranno ancora.
+            Questo provider richiede una chiave API: dopo il salvataggio impostala nel campo
+            dedicato. Non viene mai mostrata né salvata nel file del progetto.
           </Alert>
         )}
         <TextField

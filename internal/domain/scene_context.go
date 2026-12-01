@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 // SceneContext is everything the Writer context packer needs about a scene
 // (FR-03.1). The store loads it in one read; the engine never queries the
 // database directly.
@@ -50,14 +52,57 @@ type ChapterSummary struct {
 	Summary string `json:"summary"`
 }
 
+// UsageTotals is the consumption of one role, provider and model over a
+// period (Model Matrix, TR-05).
+type UsageTotals struct {
+	Role       Role   `json:"role"`
+	ProviderID string `json:"providerId"`
+	Model      string `json:"model"`
+	Calls      int    `json:"calls"`
+	TokensIn   int64  `json:"tokensIn"`
+	TokensOut  int64  `json:"tokensOut"`
+	// TokensCached and TokensCacheWrite are parts of TokensIn.
+	TokensCached     int64 `json:"tokensCached"`
+	TokensCacheWrite int64 `json:"tokensCacheWrite"`
+	// AvgTTFTMs averages the calls that report a time to first token
+	// (streamed ones); 0 when none does.
+	AvgTTFTMs     float64   `json:"avgTtftMs"`
+	AvgDurationMs float64   `json:"avgDurationMs"`
+	LastAt        time.Time `json:"lastAt"`
+}
+
+// UsageEntry is one stored llm_usage row, as listed by Store.RecentUsage.
+type UsageEntry struct {
+	ID               string    `json:"id"`
+	JobID            string    `json:"jobId"`
+	SceneID          string    `json:"sceneId"`
+	Role             Role      `json:"role"`
+	ProviderID       string    `json:"providerId"`
+	Model            string    `json:"model"`
+	TokensIn         int       `json:"tokensIn"`
+	TokensOut        int       `json:"tokensOut"`
+	TokensCached     int       `json:"tokensCached"`
+	TokensCacheWrite int       `json:"tokensCacheWrite"`
+	TTFTMs           int64     `json:"ttftMs"`
+	DurationMs       int64     `json:"durationMs"`
+	CreatedAt        time.Time `json:"createdAt"`
+}
+
 // UsageRecord is one LLM call accounted in llm_usage (TR-05).
 type UsageRecord struct {
-	JobID        string `json:"jobId"`
-	SceneID      string `json:"sceneId"`
-	Role         Role   `json:"role"`
-	Model        string `json:"model"`
-	TokensIn     int    `json:"tokensIn"`
-	TokensOut    int    `json:"tokensOut"`
-	TokensCached int    `json:"tokensCached"`
-	TTFTMs       int64  `json:"ttftMs"`
+	JobID      string `json:"jobId"`
+	SceneID    string `json:"sceneId"`
+	Role       Role   `json:"role"`
+	ProviderID string `json:"providerId"`
+	Model      string `json:"model"`
+	TokensIn   int    `json:"tokensIn"`
+	TokensOut  int    `json:"tokensOut"`
+	// TokensCached is the part of TokensIn served from a prompt cache.
+	TokensCached int `json:"tokensCached"`
+	// CacheWriteTokens is the part of TokensIn written to a prompt cache.
+	CacheWriteTokens int   `json:"cacheWriteTokens"`
+	TTFTMs           int64 `json:"ttftMs"`
+	// DurationMs is the duration of the call: from the request to the end of
+	// the stream or of the answer.
+	DurationMs int64 `json:"durationMs"`
 }

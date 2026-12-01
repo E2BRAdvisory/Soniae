@@ -357,9 +357,13 @@ func TestDiscoverModels(t *testing.T) {
 	}
 	_, err = f.svc.DiscoverModels(ctx, "nope")
 	wantCode(t, err, CodeNotFound)
-	a, _ := f.svc.SaveProvider(ctx, domain.ProviderConfig{Name: "Claude", Kind: domain.ProviderAnthropic, BaseURL: "https://api.anthropic.com"})
-	_, err = f.svc.DiscoverModels(ctx, a.ID)
-	wantCode(t, err, CodeUnsupportedKind)
+	// Anthropic is a supported kind: it talks to its own base URL (here the fake
+	// server, which answers /v1/models like an OpenAI endpoint with a "data" list).
+	a, _ := f.svc.SaveProvider(ctx, domain.ProviderConfig{Name: "Claude", Kind: domain.ProviderAnthropic, BaseURL: srv.URL})
+	models, err = f.svc.DiscoverModels(ctx, a.ID)
+	if err != nil || len(models) != 2 || models[0].ID != "model-a" {
+		t.Fatalf("anthropic DiscoverModels = %+v, %v", models, err)
+	}
 }
 
 func TestTestConnection(t *testing.T) {
@@ -404,9 +408,13 @@ func TestTestConnection(t *testing.T) {
 
 	_, err = f.svc.TestConnection(ctx, "nope", "")
 	wantCode(t, err, CodeNotFound)
-	a, _ := f.svc.SaveProvider(ctx, domain.ProviderConfig{Name: "Gem", Kind: domain.ProviderGemini, BaseURL: "https://generativelanguage.googleapis.com"})
-	_, err = f.svc.TestConnection(ctx, a.ID, "")
-	wantCode(t, err, CodeUnsupportedKind)
+	// Gemini is a supported kind: a failing endpoint (the fake server has no
+	// /v1beta route) is reported inside ConnectionTest, not as an unsupported kind.
+	a, _ := f.svc.SaveProvider(ctx, domain.ProviderConfig{Name: "Gem", Kind: domain.ProviderGemini, BaseURL: srv.URL})
+	ct, err = f.svc.TestConnection(ctx, a.ID, "gemini-x")
+	if err != nil || ct.OK || ct.Error == "" {
+		t.Fatalf("gemini = %+v, %v", ct, err)
+	}
 }
 
 func TestProviderErrorCodeMapping(t *testing.T) {

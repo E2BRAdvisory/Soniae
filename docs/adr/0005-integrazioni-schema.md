@@ -15,7 +15,7 @@ TR-03 non copre impostazioni di progetto, report di review, consumo di token (TR
 
 - `project_settings`: soglia e massimo di cicli di Auto-Refine, criteri pesati, N paragrafi, stile.
 - `revision_reviews(id, revision_id, job_id, score, report_json, created_at)`: sostituisce l'UPDATE di `review_report_json` su una revisione immutabile.
-- `llm_usage`: job, ruolo, modello, token in/out/cached, TTFT.
+- `llm_usage`: job, ruolo, modello, token in/out/cached, TTFT (dalla migrazione 0002 anche provider, token scritti in cache e durata della chiamata).
 - `project_meta.tone`.
 - CHECK su `status`: `draft`, `in_review`, `needs_revision`, `approved`, mappati su Bozza, In Revisione, Da Rivedere, Approvata.
 - Relazioni tra personaggi in `details_json`, con schema.
@@ -30,7 +30,7 @@ TR-03 non copre impostazioni di progetto, report di review, consumo di token (TR
 ## Conseguenze
 
 - Tutte queste tabelle sono nella migrazione 0001 (`internal/store/migrations/0001_init.sql`), implementata in M1.
-- Le API dello store per `revision_reviews`, `llm_usage` e `project_settings.role_overrides_json` non esistono ancora: le tabelle sono pronte, la scrittura arriva con la pipeline (M3) e la configurazione dei ruoli (M2).
+- Le API dello store per `revision_reviews` (M5) e `llm_usage` (M3, ampliata in M7) esistono; per `project_settings.role_overrides_json` no: la colonna non è usata (vedi [ADR 0006](0006-config-applicativa.md)).
 - `manuscript_fts` resta autonoma e va aggiornata dallo store nella stessa transazione.
 
 ## Aggiunte rispetto al testo originale (M1)
@@ -44,6 +44,19 @@ La migrazione 0001 va oltre quanto elencato sopra:
 - **Timestamp UTC a larghezza fissa** (`2006-01-02T15:04:05.000000000Z`, scritti dallo store): l'ordine lessicografico del testo coincide con quello cronologico.
 - `project_settings.role_overrides_json`, colonna riservata agli override per progetto di ADR 0006, per ora inutilizzata.
 - `schema_migrations` e `PRAGMA user_version` restano allineati.
+
+## Aggiornamento M7: consumo di token
+
+La migrazione `internal/store/migrations/0002_usage.sql` amplia `llm_usage` per la Model Matrix (TR-05). Le righe già presenti prendono i valori neutri: provider sconosciuto, nessuna scrittura in cache, durata 0.
+
+- `provider_id TEXT NOT NULL DEFAULT ''`: il provider del profilo del ruolo al momento della chiamata.
+- `tokens_cache_write INTEGER NOT NULL DEFAULT 0`: parte di `tokens_in` scritta in una cache di prompt (Anthropic).
+- `duration_ms INTEGER NOT NULL DEFAULT 0`: dalla richiesta alla fine dello stream o della risposta.
+- Indice `llm_usage_role_created (role, created_at)` per gli aggregati.
+- `tokens_in` è sempre il prompt intero; `tokens_cached` e `tokens_cache_write` ne sono parti. I driver Anthropic e Gemini riportano il consumo reale; altrimenti vale la stima del motore.
+- API esistenti: `Store.RecordUsage` (rifiuta valori negativi), `Store.UsageSummary(since)` (somme per ruolo, provider e modello; le medie di TTFT e durata ignorano le chiamate senza misura) e `Store.RecentUsage(limit)` (predefinito 50, massimo 500), esposti da `StudioService.UsageSummary` e `StudioService.RecentUsage`.
+- Dopo ogni chiamata il motore emette `soniae:usage` anche se il salvataggio fallisce (i token sono stati spesi): vedi [ADR 0011](0011-contratto-eventi-tipizzato.md).
+- `TestCritique` della Model Matrix non scrive in `llm_usage`.
 
 ## Verifica (spike M0)
 

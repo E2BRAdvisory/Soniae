@@ -1,0 +1,14 @@
+{{- if .Bible}}
+## Schede della Story Bible collegate alla scena
+{{range .Bible}}
+<scheda nome="{{attr .Name}}" categoria="{{attr .Category}}">
+{{- if .Summary}}
+{{esc .Summary}}
+{{- end}}
+{{- if .Details}}
+
+Dettagli: {{esc .Details}}
+{{- end}}
+</scheda>
+{{end}}
+{{- end}}

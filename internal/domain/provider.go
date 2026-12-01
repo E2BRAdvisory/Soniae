@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 // ProviderKind selects the LLM driver (TR-01).
 type ProviderKind string
 
@@ -109,6 +111,20 @@ func ValidReasoningEffort(e string) bool {
 type ModelInfo struct {
 	ID            string `json:"id"`
 	ContextWindow int    `json:"contextWindow"`
+}
+
+// ProviderStatus is the result of a reachability check of one provider (Model
+// Matrix). Error holds a stable code and a message without secrets.
+type ProviderStatus struct {
+	ProviderID string `json:"providerId"`
+	OK         bool   `json:"ok"`
+	LatencyMs  int64  `json:"latencyMs"`
+	ModelCount int    `json:"modelCount"`
+	// ErrorCode is the stable services error code ("" when OK).
+	ErrorCode string `json:"errorCode"`
+	// Error is a user-facing message, never containing secrets.
+	Error     string    `json:"error"`
+	CheckedAt time.Time `json:"checkedAt"`
 }
 
 // ConnectionTest is the result of a provider connection test.

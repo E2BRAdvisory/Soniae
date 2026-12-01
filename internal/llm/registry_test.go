@@ -76,15 +76,29 @@ func TestRegistryDefaultFactory(t *testing.T) {
 	}
 }
 
-func TestRegistryErrors(t *testing.T) {
+func TestRegistryCloudDrivers(t *testing.T) {
 	cfg := testConfig()
 	cfg.matrix.Writer.ProviderID, cfg.matrix.Writer.Model = "gem", "g"
 	r := NewRegistry(cfg, fakeKeys{})
-	if _, _, err := r.Resolve(domain.RoleWriter); !errors.Is(err, ErrUnsupportedKind) {
+	if p, _, err := r.Resolve(domain.RoleWriter); err != nil {
 		t.Errorf("gemini: %v", err)
+	} else if _, ok := p.(*Gemini); !ok {
+		t.Errorf("gemini driver = %T", p)
 	}
-	if _, _, err := r.Resolve(domain.RoleReviewer); !errors.Is(err, ErrUnsupportedKind) {
+	if p, _, err := r.Resolve(domain.RoleReviewer); err != nil {
 		t.Errorf("anthropic: %v", err)
+	} else if _, ok := p.(*Anthropic); !ok {
+		t.Errorf("anthropic driver = %T", p)
+	}
+}
+
+func TestRegistryErrors(t *testing.T) {
+	cfg := testConfig()
+	cfg.providers["odd"] = domain.ProviderConfig{ID: "odd", Kind: domain.ProviderKind("odd")}
+	cfg.matrix.Writer.ProviderID, cfg.matrix.Writer.Model = "odd", "g"
+	r := NewRegistry(cfg, fakeKeys{})
+	if _, _, err := r.Resolve(domain.RoleWriter); !errors.Is(err, ErrUnsupportedKind) {
+		t.Errorf("unknown kind: %v", err)
 	}
 	if _, _, err := r.Resolve(domain.RoleSummarizer); !errors.Is(err, ErrProviderNotFound) {
 		t.Errorf("missing provider: %v", err)
@@ -137,6 +151,17 @@ func TestApplyProfile(t *testing.T) {
 		if req.ReasoningEffort != eff {
 			t.Errorf("effort %q -> %q", eff, req.ReasoningEffort)
 		}
+	}
+	// The budget reaches the driver, unless an explicit effort replaces it.
+	req = Request{}
+	ApplyProfile(&req, domain.RoleProfile{Model: "m", ReasoningBudget: 5000})
+	if req.ReasoningBudget != 5000 || req.ReasoningEffort != "medium" {
+		t.Errorf("budget = %d effort %q", req.ReasoningBudget, req.ReasoningEffort)
+	}
+	req = Request{ReasoningBudget: 9}
+	ApplyProfile(&req, domain.RoleProfile{Model: "m", ReasoningBudget: 5000, ReasoningEffort: "low"})
+	if req.ReasoningBudget != 0 || req.ReasoningEffort != "low" {
+		t.Errorf("explicit effort: budget = %d effort %q", req.ReasoningBudget, req.ReasoningEffort)
 	}
 	for b, want := range map[int]string{0: "", 1: "low", 2048: "low", 2049: "medium", 8192: "medium", 8193: "high"} {
 		if got := effortFromBudget(b); got != want {

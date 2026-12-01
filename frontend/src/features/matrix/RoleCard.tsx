@@ -1,8 +1,9 @@
 import { Autocomplete, Box, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import type { ModelInfo, ProviderConfig } from "../../lib/backend";
 import {
-  EFFORT_HINT,
   EFFORT_OPTIONS,
+  budgetHint,
+  effortHint,
   ROLE_INFO,
   type RoleForm,
   type RoleFormErrors,
@@ -34,6 +35,7 @@ export function RoleCard({ roleKey, form, errors, providers, models, onChange }:
     }
   };
   const numeric = { htmlInput: { inputMode: "decimal" as const } };
+  const kind = providers.find((p) => p.id === form.providerId)?.kind;
   const providerMissing =
     form.providerId !== NO_PROVIDER && !providers.some((p) => p.id === form.providerId);
 
@@ -153,7 +155,7 @@ export function RoleCard({ roleKey, form, errors, providers, models, onChange }:
             value={form.reasoningBudget}
             onChange={(e) => onChange({ reasoningBudget: e.target.value })}
             error={!!errors.reasoningBudget}
-            helperText={errors.reasoningBudget ?? "Token di thinking; 0 = disattivato"}
+            helperText={errors.reasoningBudget ?? budgetHint(kind, form.reasoningBudget)}
             slotProps={numeric}
             sx={{ flex: 1 }}
           />
@@ -164,7 +166,7 @@ export function RoleCard({ roleKey, form, errors, providers, models, onChange }:
             value={form.reasoningEffort}
             onChange={(e) => onChange({ reasoningEffort: e.target.value })}
             error={!!errors.reasoningEffort}
-            helperText={errors.reasoningEffort ?? EFFORT_HINT}
+            helperText={errors.reasoningEffort ?? effortHint(kind)}
             sx={{ flex: 1 }}
           >
             {EFFORT_OPTIONS.map((o) => (

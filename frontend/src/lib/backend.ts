@@ -9,7 +9,12 @@ export {
   ProviderService,
   StudioService,
 } from "../bindings/github.com/efremropelato/soniae/internal/services";
-export type { RecentProject } from "../bindings/github.com/efremropelato/soniae/internal/services";
+export type { UIPrefs } from "../bindings/github.com/efremropelato/soniae/internal/appconfig";
+export type {
+  CritiqueTestInput,
+  CritiqueTestResult,
+  RecentProject,
+} from "../bindings/github.com/efremropelato/soniae/internal/services";
 export {
   AuthorType,
   ProviderKind,
@@ -35,6 +40,7 @@ export type {
   ProjectMeta,
   ProjectSettings,
   ProviderConfig,
+  ProviderStatus,
   ReviewCriterion,
   ReviewReport,
   RevisionReview,
@@ -44,6 +50,10 @@ export type {
   RoleProfile,
   RevisionSummary,
   Revision,
+  SearchHit,
   Scene,
   TreeNode,
+  UsageEntry,
+  UsageRecord,
+  UsageTotals,
 } from "../bindings/github.com/efremropelato/soniae/internal/domain";

@@ -58,8 +58,8 @@ func WithFactory(kind domain.ProviderKind, f DriverFactory) RegistryOption {
 	return func(r *Registry) { r.factories[kind] = f }
 }
 
-// NewRegistry builds a registry with the OpenAI-compatible driver. Anthropic
-// and Gemini report ErrUnsupportedKind until their drivers exist (M7).
+// NewRegistry builds a registry with the OpenAI-compatible, Anthropic and
+// Gemini drivers.
 func NewRegistry(cfg ConfigSource, keys KeySource, opts ...RegistryOption) *Registry {
 	r := &Registry{
 		cfg:     cfg,
@@ -68,6 +68,12 @@ func NewRegistry(cfg ConfigSource, keys KeySource, opts ...RegistryOption) *Regi
 		factories: map[domain.ProviderKind]DriverFactory{
 			domain.ProviderOpenAICompatible: func(c domain.ProviderConfig, key string) (Provider, error) {
 				return NewOpenAI(c.BaseURL, key), nil
+			},
+			domain.ProviderAnthropic: func(c domain.ProviderConfig, key string) (Provider, error) {
+				return NewAnthropic(c.BaseURL, key), nil
+			},
+			domain.ProviderGemini: func(c domain.ProviderConfig, key string) (Provider, error) {
+				return NewGemini(c.BaseURL, key), nil
 			},
 		},
 	}
@@ -158,6 +164,11 @@ func ApplyProfile(req *Request, p domain.RoleProfile) {
 	req.ReasoningEffort = p.ReasoningEffort
 	if req.ReasoningEffort == "" {
 		req.ReasoningEffort = effortFromBudget(p.ReasoningBudget)
+		// Budget-based drivers (Anthropic, Gemini) get the exact budget; with
+		// an explicit effort they derive the budget from it instead.
+		req.ReasoningBudget = max(p.ReasoningBudget, 0)
+	} else {
+		req.ReasoningBudget = 0
 	}
 	if p.SystemPrompt != "" {
 		req.Messages = append([]Message{{Role: RoleSystem, Content: p.SystemPrompt}}, req.Messages...)

@@ -149,19 +149,20 @@ func (e *Engine) summarize(ctx context.Context, j *job, prov llm.Provider, profi
 	if err := checkFit(profile, p.System, p.User); err != nil {
 		return summaryOutput{}, fmt.Errorf("summary prompt: %w", err)
 	}
-	messages := []llm.Message{
-		{Role: llm.RoleSystem, Content: p.System},
-		{Role: llm.RoleUser, Content: p.User},
+	if err := e.checkCounted(ctx, prov, profile, p); err != nil {
+		return summaryOutput{}, fmt.Errorf("summary prompt: %w", err)
 	}
+	messages := p.Messages()
 	var lastErr error
 	for attempt := 0; attempt < jsonAttempts; attempt++ {
 		req := llm.Request{Messages: messages}
 		llm.ApplyProfile(&req, profile)
+		started := e.clock.Now()
 		raw, usage, err := prov.GenerateJSON(ctx, req, SummarySchema())
 		if err != nil && !isInvalidJSON(err) {
 			return summaryOutput{}, err
 		}
-		e.recordJSONUsage(ctx, info, domain.RoleSummarizer, profile.Model, p, raw, usage)
+		e.recordJSONUsage(ctx, info, domain.RoleSummarizer, profile, p, raw, usage, e.clock.Now().Sub(started))
 		if err != nil {
 			// The driver already retried output that is not JSON.
 			lastErr = err
@@ -188,7 +189,7 @@ func (e *Engine) summarize(ctx context.Context, j *job, prov llm.Provider, profi
 			return summaryOutput{}, ctx.Err()
 		}
 		lastErr = err
-		messages = append(append([]llm.Message(nil), messages[:2]...), llm.Message{
+		messages = append(append([]llm.Message(nil), p.Messages()...), llm.Message{
 			Role:    llm.RoleUser,
 			Content: fmt.Sprintf("La risposta precedente non era valida (%s). Rispondi di nuovo con un unico oggetto JSON conforme allo schema.", reason(err)),
 		})

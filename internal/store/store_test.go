@@ -103,11 +103,11 @@ func TestCreateOpenClose(t *testing.T) {
 	if err != nil || got.Draft.ContentMD != "Testo della scena" || got.Draft.DraftVersion != 1 {
 		t.Errorf("scene after reopen = %+v, err %v", got, err)
 	}
-	if v := count(t, s2, "PRAGMA user_version"); v != 1 {
-		t.Errorf("user_version = %d, want 1", v)
+	if v := count(t, s2, "PRAGMA user_version"); v != 2 {
+		t.Errorf("user_version = %d, want 2", v)
 	}
-	if v := count(t, s2, "SELECT max(version) FROM schema_migrations"); v != 1 {
-		t.Errorf("schema_migrations max = %d, want 1", v)
+	if v := count(t, s2, "SELECT max(version) FROM schema_migrations"); v != 2 {
+		t.Errorf("schema_migrations max = %d, want 2", v)
 	}
 	if v := count(t, s2, "PRAGMA foreign_keys"); v != 1 {
 		t.Errorf("foreign_keys = %d, want 1", v)

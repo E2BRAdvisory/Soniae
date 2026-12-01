@@ -1,21 +1,3 @@
-{{- if .Cards}}
-## Schede della Story Bible collegate alla scena
-{{range .Cards}}
-<scheda id="{{attr .ID}}" nome="{{attr .Name}}" categoria="{{attr .Category}}">
-{{- if .Summary}}
-{{esc .Summary}}
-{{- end}}
-{{- if .Details}}
-
-Dettagli: {{esc .Details}}
-{{- end}}
-</scheda>
-{{end}}
-{{- else}}
-## Schede della Story Bible
-
-Nessuna scheda è collegata alla scena: lascia vuoto bible_entry_id.
-{{end}}
 {{- if .Beat}}
 ## Beat previsto per la scena
 

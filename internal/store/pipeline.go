@@ -158,7 +158,8 @@ func (s *Store) RecordUsage(ctx context.Context, u domain.UsageRecord) error {
 	default:
 		return fmt.Errorf("%w: unknown role %q", domain.ErrInvalidInput, u.Role)
 	}
-	if u.TokensIn < 0 || u.TokensOut < 0 || u.TokensCached < 0 || u.TTFTMs < 0 {
+	if u.TokensIn < 0 || u.TokensOut < 0 || u.TokensCached < 0 || u.TTFTMs < 0 ||
+		u.CacheWriteTokens < 0 || u.DurationMs < 0 {
 		return fmt.Errorf("%w: negative token or latency count", domain.ErrInvalidInput)
 	}
 	err := s.inTx(ctx, func(tx guarded) error {
@@ -174,10 +175,11 @@ func (s *Store) RecordUsage(ctx context.Context, u domain.UsageRecord) error {
 			}
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO llm_usage
-			(id, job_id, scene_id, role, model, tokens_in, tokens_out, tokens_cached, ttft_ms, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			domain.NewID(), u.JobID, scene, string(u.Role), u.Model, u.TokensIn, u.TokensOut, u.TokensCached,
-			u.TTFTMs, s.stamp())
+			(id, job_id, scene_id, role, provider_id, model, tokens_in, tokens_out, tokens_cached,
+			 tokens_cache_write, ttft_ms, duration_ms, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			domain.NewID(), u.JobID, scene, string(u.Role), u.ProviderID, u.Model, u.TokensIn, u.TokensOut,
+			u.TokensCached, u.CacheWriteTokens, u.TTFTMs, u.DurationMs, s.stamp())
 		return err
 	})
 	if err != nil {
@@ -197,24 +199,53 @@ func (s *Store) AcceptMerge(ctx context.Context, sceneID, baseRevisionID, merged
 	var rev domain.Revision
 	var draft domain.Draft
 	err := s.inTx(ctx, func(tx guarded) error {
+		var err error
+		rev, draft, err = s.applyHumanText(ctx, tx, sceneID, baseRevisionID, mergedMD)
+		return err
+	})
+	if err != nil {
+		return domain.Revision{}, domain.Draft{}, fmt.Errorf("accept merge: %w", err)
+	}
+	return rev, draft, nil
+}
+
+// RestoreRevision makes the content of an older revision the current text
+// (FR-04): history is never rewritten, so the content is appended as a new
+// active human revision (none when it equals the active one) and the draft
+// and the FTS row follow. revisionID must belong to the scene (not_found if
+// it does not exist, invalid_input if it is another scene's). expectedActiveID
+// must still be the active revision, otherwise domain.ErrStaleBase and nothing
+// changes. Unlike AcceptMerge, a draft that differs from the active revision
+// (autosaved typing never saved as a version) is not an error: it is first
+// saved as a new human revision in the same transaction, so the current text
+// stays in the history, and the restore is then appended after it.
+func (s *Store) RestoreRevision(ctx context.Context, sceneID, revisionID, expectedActiveID string) (domain.Revision, domain.Draft, error) {
+	var rev domain.Revision
+	var draft domain.Draft
+	err := s.inTx(ctx, func(tx guarded) error {
 		if err := requireScene(ctx, tx, sceneID); err != nil {
 			return err
+		}
+		src, err := loadRevision(ctx, tx, revisionID)
+		if err != nil {
+			return err
+		}
+		if src.SceneID != sceneID {
+			return fmt.Errorf("%w: revision %s does not belong to scene %s", domain.ErrInvalidInput, revisionID, sceneID)
 		}
 		var active sql.NullString
 		if err := tx.QueryRowContext(ctx, "SELECT active_revision_id FROM manuscript_nodes WHERE id = ?", sceneID).
 			Scan(&active); err != nil {
 			return err
 		}
-		if active.String != baseRevisionID { // NULL active matches an empty base
+		if active.String != expectedActiveID { // NULL active matches an empty id
 			return fmt.Errorf("%w: scene %s", domain.ErrStaleBase, sceneID)
 		}
-		var err error
-		reused := false
 		curDraft, err := loadDraft(ctx, tx, sceneID)
 		if err != nil {
 			return err
 		}
-		baseContent := ""
+		baseID, baseContent := "", ""
 		if active.Valid {
 			cur, err := loadRevision(ctx, tx, active.String)
 			if err != nil {
@@ -223,33 +254,77 @@ func (s *Store) AcceptMerge(ctx context.Context, sceneID, baseRevisionID, merged
 			if cur.SceneID != sceneID {
 				return fmt.Errorf("active revision %s belongs to another scene", cur.ID)
 			}
-			baseContent = cur.ContentMD
-			if cur.ContentMD == mergedMD {
-				rev, reused = cur, true
-			}
+			baseID, baseContent = cur.ID, cur.ContentMD
 		}
 		if curDraft.ContentMD != baseContent {
-			return fmt.Errorf("%w: the draft of scene %s changed after the snapshot; recompute the diff on the current draft",
-				domain.ErrStaleBase, sceneID)
-		}
-		if !reused {
-			if rev, err = s.insertRevision(ctx, tx, sceneID, domain.AuthorHuman, "", mergedMD, true); err != nil {
+			snap, err := s.insertRevision(ctx, tx, sceneID, domain.AuthorHuman, "", curDraft.ContentMD, true)
+			if err != nil {
 				return err
 			}
+			baseID = snap.ID
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE scene_drafts SET content_md = ?, base_revision_id = ?,
-			draft_version = draft_version + 1, updated_at = ? WHERE scene_id = ?`,
-			mergedMD, rev.ID, s.stamp(), sceneID); err != nil {
-			return err
-		}
-		if err := reindexScene(ctx, tx, sceneID); err != nil {
-			return err
-		}
-		draft, err = loadDraft(ctx, tx, sceneID)
+		rev, draft, err = s.applyHumanText(ctx, tx, sceneID, baseID, src.ContentMD)
 		return err
 	})
 	if err != nil {
-		return domain.Revision{}, domain.Draft{}, fmt.Errorf("accept merge: %w", err)
+		return domain.Revision{}, domain.Draft{}, fmt.Errorf("restore revision: %w", err)
 	}
 	return rev, draft, nil
+}
+
+// applyHumanText is the shared body of AcceptMerge and RestoreRevision, run
+// in the caller's transaction: base must be the active revision and the draft
+// must equal it, then text becomes the active human revision (the active one
+// itself when identical), the draft and the FTS row.
+func (s *Store) applyHumanText(ctx context.Context, tx guarded, sceneID, baseRevisionID, text string) (domain.Revision, domain.Draft, error) {
+	var rev domain.Revision
+	if err := requireScene(ctx, tx, sceneID); err != nil {
+		return rev, domain.Draft{}, err
+	}
+	var active sql.NullString
+	if err := tx.QueryRowContext(ctx, "SELECT active_revision_id FROM manuscript_nodes WHERE id = ?", sceneID).
+		Scan(&active); err != nil {
+		return rev, domain.Draft{}, err
+	}
+	if active.String != baseRevisionID { // NULL active matches an empty base
+		return rev, domain.Draft{}, fmt.Errorf("%w: scene %s", domain.ErrStaleBase, sceneID)
+	}
+	curDraft, err := loadDraft(ctx, tx, sceneID)
+	if err != nil {
+		return rev, domain.Draft{}, err
+	}
+	baseContent := ""
+	reused := false
+	if active.Valid {
+		cur, err := loadRevision(ctx, tx, active.String)
+		if err != nil {
+			return rev, domain.Draft{}, fmt.Errorf("active revision of scene %s: %w", sceneID, err)
+		}
+		if cur.SceneID != sceneID {
+			return rev, domain.Draft{}, fmt.Errorf("active revision %s belongs to another scene", cur.ID)
+		}
+		baseContent = cur.ContentMD
+		if cur.ContentMD == text {
+			rev, reused = cur, true
+		}
+	}
+	if curDraft.ContentMD != baseContent {
+		return rev, domain.Draft{}, fmt.Errorf("%w: the draft of scene %s changed after the snapshot; recompute the diff on the current draft",
+			domain.ErrStaleBase, sceneID)
+	}
+	if !reused {
+		if rev, err = s.insertRevision(ctx, tx, sceneID, domain.AuthorHuman, "", text, true); err != nil {
+			return rev, domain.Draft{}, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE scene_drafts SET content_md = ?, base_revision_id = ?,
+		draft_version = draft_version + 1, updated_at = ? WHERE scene_id = ?`,
+		text, rev.ID, s.stamp(), sceneID); err != nil {
+		return rev, domain.Draft{}, err
+	}
+	if err := reindexScene(ctx, tx, sceneID); err != nil {
+		return rev, domain.Draft{}, err
+	}
+	draft, err := loadDraft(ctx, tx, sceneID)
+	return rev, draft, err
 }

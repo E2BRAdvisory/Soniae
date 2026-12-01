@@ -33,7 +33,7 @@ Il budget di FR-03.1 richiede la finestra di contesto del modello, ma l'endpoint
 
   Il testo attuale della scena, il beat e il system prompt di Soniae non si tagliano mai. `PackReport.Excluded` elenca ciò che è stato escluso.
 - Se anche così non entra, `Pack` restituisce `domain.ErrContextOverflow`, che il servizio espone come codice `context_overflow`. L'errore arriva nella fase `assembling`, **prima di qualsiasi chiamata al provider** e prima della snapshot della bozza, quindi non lascia revisioni.
-- `count_tokens` / `countTokens` (Anthropic, Gemini) restano per M7, solo sul payload finale.
+- `count_tokens` / `countTokens` (Anthropic, Gemini): sul payload finale, vedi l'[emendamento M7](#emendamento-m7).
 
 ### Misure (Ollama, M3)
 
@@ -105,3 +105,34 @@ Il diagramma del budget dice che le schede taggate nella scena si mantengono int
 - Il testo d'aiuto di `ContextParagraphs` dice «al massimo N paragrafi, entro ~800 token».
 - Con finestra a 0 (8192) la riserva di 2048 token riduce il prompt rispetto a oggi.
 - Da confermare: la coda si toglie del tutto prima di `context_overflow`.
+
+## Emendamento M7
+
+| Campo | Valore |
+| --- | --- |
+| Stato | Proposta |
+| Data | 2026-12-01 |
+| Requisiti interessati | FR-03.1, TR-01 |
+| Devia dalla specifica? | No: realizza la nota «`count_tokens` / `countTokens` per M7» di questo ADR |
+
+Aggiunge a questo ADR i punti che M7 ha deciso. Non cambia l'ordine di taglio dell'emendamento M4e. Le scelte sui driver e sulla cache sono in [ADR 0018](0018-driver-anthropic-gemini-cache-consumo.md).
+
+### Decisione
+
+- **Prefisso stabile.** `Prompt` ha ora tre parti (`internal/engine/context_packer.go`): `System`, `Stable` e `User`. `Stable` contiene le schede della Story Bible taggate nella scena (`writer_stable.tmpl`, `reviewer_stable.tmpl`) e viaggia come messaggio `user` a parte, con `CacheBreakpoint` (`Prompt.Messages()`). `User` ha tutto ciò che varia (riassunti, coda, testo attuale, beat, direttive). Così `[system, Stable]` resta identico tra le passate di Auto-Refine (e tra le revisioni dello stesso Reviewer), e i provider con prompt caching lo riusano. Le schede non si tagliano mai (M4e), quindi `Stable` si calcola una volta. Se non ci sono schede il messaggio manca.
+- **Messaggi adiacenti.** Due messaggi `user` di fila sono accettati da tutti i driver: Anthropic e Gemini li uniscono in un solo turno (blocchi o parti, ciascuno con il proprio `cache_control`), il driver OpenAI-compatible unisce quelli adiacenti dello stesso ruolo con una riga vuota (`mergeAdjacentMessages`), perché i chat template rigidi (Mistral su llama.cpp o vLLM) rifiutano ruoli non alternati.
+- **`CountTokens` sul payload finale.** Se il driver implementa `llm.TokenCounter` (Anthropic `count_tokens`, Gemini `countTokens`), il motore conta il payload finale (profilo applicato, system prompt del profilo compreso) una volta dopo il primo `Pack`, con timeout di 10 s (`internal/engine/tokencount.go`). Si confronta con `finestra − riserva di output` (il budget senza il system prompt del profilo, più quest'ultimo, per avere lo stesso riferimento). Se il conteggio sta nel limite, il valore è tenuto in `PackReport.CountedTokens` e sostituisce la stima come token in ingresso quando il provider non riporta l'uso (`PackReport.Tokens()`). Se lo supera, c'è **un solo repack** con il budget ridotto dell'eccesso più un margine (10%, minimo 64 token); il risultato non si riconta (`PackReport.Repacked`). Se anche il budget ridotto non basta per ciò che non si taglia, l'errore è `context_overflow`. Senza contatore, o se il conteggio fallisce o scade, resta la stima e il lavoro prosegue: è un'ottimizzazione, non un requisito. Gli OpenAI-compatible non hanno un contatore e usano sempre la stima.
+- **Reviewer e Summarizer.** Non tagliano mai: dopo `checkFit` (stima) e, dove c'è il contatore, `checkCounted` confronta il conteggio con `finestra − riserva` e risponde `context_overflow` prima della chiamata se non entra.
+- **Consumo registrato.** `UsageRecord` e `llm_usage` hanno ora provider, token scritti in cache e durata della chiamata (migrazione 0002, vedi [ADR 0005](0005-integrazioni-schema.md)).
+
+### Alternative considerate
+
+- Contare a ogni passo di taglio: moltiplica le chiamate di rete. Un solo conteggio e un solo repack bastano a correggere la stima.
+- Riprovare il conteggio dopo il repack: costo e latenza senza un beneficio che l'ordine di taglio non dia già.
+
+### Conseguenze
+
+- Con Anthropic e Gemini il budget è esatto nel caso comune e la stima pessimistica resta solo per i provider senza contatore.
+- Il conteggio è una chiamata in più per generazione, senza token addebitati; con un provider lento aggiunge fino a 10 s al caso peggiore.
+- Il repack può togliere contesto in più (riassunti, coda) rispetto alla sola stima; `PackReport.Excluded` lo mostra.
+- Cambia il testo dei prompt `user` (le schede escono dal messaggio variabile): i file `golden` in `internal/engine/testdata` sono stati aggiornati.

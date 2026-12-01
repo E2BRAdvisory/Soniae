@@ -3,6 +3,8 @@
  * discovered per provider and the startup warnings.
  *
  * Rules:
+ *  - provider reachability (CheckProviders) and the last connection test are kept
+ *    here, dropped when the provider changes;
  *  - this window is a separate WebView: nothing is shared in memory with the
  *    Main Studio. The configuration lives in Go; `load` is called at start and
  *    on every soniae:config:changed, and the latest answer wins (`loadSeq`);
@@ -15,8 +17,11 @@ import { create } from "zustand";
 import {
   ProviderService,
   type ConnectionTest,
+  type CritiqueTestInput,
+  type CritiqueTestResult,
   type ModelInfo,
   type ProviderConfig,
+  type ProviderStatus,
   type RoleMatrix,
 } from "../lib/backend";
 import { toAppError, userMessage, type ErrorCode } from "../lib/errors";
@@ -38,6 +43,12 @@ function failure(err: unknown): Failure {
   return { error: userMessage(err), code: toAppError(err).code };
 }
 
+/** The last connection test of a provider, kept so it survives a change of selection. */
+export interface LastTest {
+  model: string;
+  test: ConnectionTest;
+}
+
 interface MatrixState {
   status: LoadStatus;
   /** Last load failure (Italian); the previous data stays visible. */
@@ -47,6 +58,14 @@ interface MatrixState {
   /** Models discovered in this session, by provider id. */
   models: Record<string, ModelInfo[]>;
   warnings: string[];
+  /** Last reachability check per provider id (CheckProviders). */
+  statuses: Record<string, ProviderStatus>;
+  /** A CheckProviders call is in flight. */
+  checking: boolean;
+  /** The whole CheckProviders call failed (Italian message). */
+  checkError: string | null;
+  /** Last TestConnection result per provider id (TTFT). */
+  lastTests: Record<string, LastTest>;
 
   /** Reloads providers and matrix (start, soniae:config:changed, retry). */
   load: () => Promise<void>;
@@ -58,12 +77,18 @@ interface MatrixState {
   setApiKey: (providerId: string, key: string) => Promise<Result<{ ok: true }>>;
   discover: (providerId: string) => Promise<Result<{ models: ModelInfo[] }>>;
   testConnection: (providerId: string, model: string) => Promise<Result<{ test: ConnectionTest }>>;
+  /** Verifies every provider (reachability, latency, model count). */
+  checkProviders: () => Promise<void>;
+  /** Runs the Reviewer prompt on a passage (nothing is stored by the backend). */
+  testCritique: (input: CritiqueTestInput) => Promise<Result<{ result: CritiqueTestResult }>>;
   saveMatrix: (m: RoleMatrix) => Promise<Result<{ matrix: RoleMatrix }>>;
   reset: () => void;
 }
 
 /** Bumped by every load: an older, slower answer never overwrites a newer one. */
 let loadSeq = 0;
+/** Same for checkProviders. */
+let checkSeq = 0;
 
 const initial = {
   status: "idle" as LoadStatus,
@@ -72,6 +97,10 @@ const initial = {
   matrix: null,
   models: {} as Record<string, ModelInfo[]>,
   warnings: [] as string[],
+  statuses: {} as Record<string, ProviderStatus>,
+  checking: false,
+  checkError: null,
+  lastTests: {} as Record<string, LastTest>,
 };
 
 export const useMatrixStore = create<MatrixState>()((set, get) => ({
@@ -97,7 +126,32 @@ export const useMatrixStore = create<MatrixState>()((set, get) => ({
             models[p.id] = kept;
           }
         }
-        return { providers: list, matrix, models, status: "ready", error: null };
+        // Check and test results go stale when the provider is gone, points elsewhere or its key changed.
+        const statuses: Record<string, ProviderStatus> = {};
+        const lastTests: Record<string, LastTest> = {};
+        for (const p of list) {
+          const before = s.providers.find((q) => q.id === p.id);
+          if (
+            before &&
+            before.baseUrl === p.baseUrl &&
+            before.kind === p.kind &&
+            before.hasApiKey === p.hasApiKey
+          ) {
+            const st = s.statuses[p.id];
+            const lt = s.lastTests[p.id];
+            if (st) statuses[p.id] = st;
+            if (lt) lastTests[p.id] = lt;
+          }
+        }
+        return {
+          providers: list,
+          matrix,
+          models,
+          statuses,
+          lastTests,
+          status: "ready",
+          error: null,
+        };
       });
     } catch (err) {
       if (seq !== loadSeq) return;
@@ -161,7 +215,32 @@ export const useMatrixStore = create<MatrixState>()((set, get) => ({
 
   testConnection: async (providerId, model) => {
     try {
-      return { test: await ProviderService.TestConnection(providerId, model) };
+      const test = await ProviderService.TestConnection(providerId, model);
+      set((s) => ({ lastTests: { ...s.lastTests, [providerId]: { model, test } } }));
+      return { test };
+    } catch (err) {
+      return failure(err);
+    }
+  },
+
+  checkProviders: async () => {
+    const seq = ++checkSeq;
+    set({ checking: true, checkError: null });
+    try {
+      const list = (await ProviderService.CheckProviders()) ?? [];
+      if (seq !== checkSeq) return;
+      const statuses: Record<string, ProviderStatus> = {};
+      for (const st of list) statuses[st.providerId] = st;
+      set({ statuses, checking: false });
+    } catch (err) {
+      if (seq !== checkSeq) return;
+      set({ checking: false, checkError: userMessage(err) });
+    }
+  },
+
+  testCritique: async (input) => {
+    try {
+      return { result: await ProviderService.TestCritique(input) };
     } catch (err) {
       return failure(err);
     }
@@ -179,6 +258,7 @@ export const useMatrixStore = create<MatrixState>()((set, get) => ({
 
   reset: () => {
     loadSeq++;
-    set({ ...initial, models: {}, warnings: [] });
+    checkSeq++;
+    set({ ...initial, models: {}, warnings: [], statuses: {}, lastTests: {} });
   },
 }));
