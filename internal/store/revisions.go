@@ -139,8 +139,9 @@ func (s *Store) ListRevisions(ctx context.Context, sceneID string) ([]domain.Rev
 	if err := requireScene(ctx, s.g, sceneID); err != nil {
 		return nil, fmt.Errorf("list revisions: %w", err)
 	}
-	rows, err := s.g.QueryContext(ctx, `SELECT id, scene_id, version_num, author_type, model_used, word_count, created_at
-		FROM scene_revisions WHERE scene_id = ? ORDER BY version_num DESC`, sceneID)
+	rows, err := s.g.QueryContext(ctx, `SELECT v.id, v.scene_id, v.version_num, v.author_type, v.model_used, v.word_count, v.created_at,
+		(SELECT r.score FROM revision_reviews r WHERE r.revision_id = v.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1)
+		FROM scene_revisions v WHERE v.scene_id = ? ORDER BY v.version_num DESC`, sceneID)
 	if err != nil {
 		return nil, fmt.Errorf("list revisions: %w", err)
 	}
@@ -149,7 +150,7 @@ func (s *Store) ListRevisions(ctx context.Context, sceneID string) ([]domain.Rev
 	for rows.Next() {
 		var r domain.RevisionSummary
 		var created string
-		if err := rows.Scan(&r.ID, &r.SceneID, &r.VersionNum, &r.AuthorType, &r.ModelUsed, &r.WordCount, &created); err != nil {
+		if err := rows.Scan(&r.ID, &r.SceneID, &r.VersionNum, &r.AuthorType, &r.ModelUsed, &r.WordCount, &created, &r.Score); err != nil {
 			return nil, fmt.Errorf("list revisions: %w", err)
 		}
 		if r.CreatedAt, err = parseTime(created); err != nil {

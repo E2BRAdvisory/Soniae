@@ -30,4 +30,4 @@ L'autosave scatta dopo 3 s di inattività. Se ogni salvataggio creasse una revis
 - La migrazione 0001 include la tabella (`internal/store/migrations/0001_init.sql`).
 - L'FTS indicizza la bozza, non solo le revisioni (vedi ADR 0005).
 - Implementata in M1 (`internal/store/scene.go`, `internal/store/revisions.go`, `internal/store/tree.go`).
-- Non ancora disponibili: lo snapshot `human` prima della generazione AI (pipeline, M3) e l'accettazione di un merge a blocchi, che arriva in M6 (ADR 0007).
+- Lo snapshot `human` prima della generazione AI è dalla M3 e l'accettazione di un merge a blocchi dalla M6 ([ADR 0007](0007-diff-merge.md)). Anche `RestoreRevision` aggiorna la bozza, nella stessa transazione.

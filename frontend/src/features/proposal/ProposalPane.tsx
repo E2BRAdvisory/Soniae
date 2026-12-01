@@ -9,7 +9,17 @@
  * Markdown.
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Alert, Box, Button, Chip, CircularProgress, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  CircularProgress,
+  Stack,
+  Tab,
+  Tabs,
+  Typography,
+} from "@mui/material";
 import { useShallow } from "zustand/react/shallow";
 import { AppService } from "../../lib/backend";
 import { messageForCode, userMessage, type ErrorCode } from "../../lib/errors";
@@ -22,6 +32,7 @@ import {
 } from "../../stores/pipelineStore";
 import { stageLabel, throughputText } from "./format";
 import { MarkdownView } from "./MarkdownView";
+import { ProposalDiff } from "./ProposalDiff";
 
 const MODEL_MATRIX_CODES: ReadonlySet<ErrorCode> = new Set([
   "role_not_configured",
@@ -178,6 +189,7 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const [copied, setCopied] = useState<"ok" | "error" | null>(null);
+  const [tab, setTab] = useState<"text" | "diff">("text");
 
   if (!job) return null;
   const active = job.status === "starting" || job.status === "running";
@@ -230,6 +242,18 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
         )}
       </Stack>
 
+      {job.status === "completed" && (
+        <Tabs
+          value={tab}
+          onChange={(_e, v: "text" | "diff") => setTab(v)}
+          aria-label="Vista della proposta"
+          sx={{ minHeight: 36, px: 1, "& .MuiTab-root": { minHeight: 36, py: 0 } }}
+        >
+          <Tab value="text" label="Testo" id="proposal-tab-text" aria-controls="proposal-panel" />
+          <Tab value="diff" label="Diff" id="proposal-tab-diff" aria-controls="proposal-panel" />
+        </Tabs>
+      )}
+
       <Box
         ref={scrollRef}
         onScroll={(e) => {
@@ -238,6 +262,9 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
         }}
         sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2, pb: 2 }}
         aria-busy={active}
+        role={job.status === "completed" ? "tabpanel" : undefined}
+        id={job.status === "completed" ? "proposal-panel" : undefined}
+        aria-labelledby={job.status === "completed" ? `proposal-tab-${tab}` : undefined}
       >
         <Stack spacing={1.5}>
           {job.status === "canceled" && (
@@ -311,7 +338,12 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
               />
             </>
           )}
-          {job.status === "completed" && <ProposalMarkdown sceneId={sceneId} />}
+          {job.status === "completed" &&
+            (tab === "diff" ? (
+              <ProposalDiff sceneId={sceneId} />
+            ) : (
+              <ProposalMarkdown sceneId={sceneId} />
+            ))}
         </Stack>
       </Box>
 

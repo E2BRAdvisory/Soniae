@@ -23,6 +23,7 @@
     "@milkdown/kit": "^7.20.0",
     "@mui/material": "^9.6.0",
     "@wailsio/runtime": "3.1.0",
+    "diff": "^8.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zustand": "^5.1.0"

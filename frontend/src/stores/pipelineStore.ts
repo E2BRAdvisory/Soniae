@@ -104,6 +104,8 @@ export interface SceneJob {
   actionError: string | null;
   /** The editor holds text that is not saved: accepting needs the author's confirmation. */
   confirmOverwrite: boolean;
+  /** Merged text (block selection of the diff) waiting for that confirmation. */
+  pendingMerged: string | null;
 }
 
 function makeJob(over: Partial<SceneJob> = {}): SceneJob {
@@ -131,6 +133,7 @@ function makeJob(over: Partial<SceneJob> = {}): SceneJob {
     staleBase: false,
     actionError: null,
     confirmOverwrite: false,
+    pendingMerged: null,
     ...over,
   };
 }
@@ -150,11 +153,12 @@ interface PipelineState {
   /** Stop Generation: CancelJob; the UI follows the real state of the job. */
   stop: (sceneId: string) => Promise<void>;
   /**
-   * Accepts the whole proposal (AcceptMerge on the snapshot taken at the start).
-   * When the editor holds unsaved text it asks first (confirmOverwrite); call again
-   * with overwriteLocal to go on.
+   * Accepts the proposal (AcceptMerge on the snapshot taken at the start): the whole of it,
+   * or the text the author merged from the diff blocks (`merged`, same path and same
+   * guards). When the editor holds unsaved text it asks first (confirmOverwrite); call
+   * again with overwriteLocal to go on (the pending merged text is kept for that).
    */
-  accept: (sceneId: string, opts?: { overwriteLocal?: boolean }) => Promise<void>;
+  accept: (sceneId: string, opts?: { overwriteLocal?: boolean; merged?: string }) => Promise<void>;
   /** The author declined to replace the unsaved editor text. */
   cancelOverwrite: (sceneId: string) => void;
   /**
@@ -677,21 +681,30 @@ export const usePipelineStore = create<PipelineState>()(() => ({
     if (!j || j.status !== "completed" || j.accepting || j.staleBase) return;
     if (!j.snapshotRevisionId || !j.proposal) return;
     const e = epoch;
+    // A selection made in the diff survives the «unsaved text» confirmation.
+    const merged =
+      opts?.merged ?? (opts?.overwriteLocal ? (j.pendingMerged ?? undefined) : undefined);
     // The accepted text replaces the editor: never over text the author has not saved.
     const scene = useSceneStore.getState();
     if (!opts?.overwriteLocal && scene.sceneId === sceneId && scene.hasUnsavedLocalText()) {
       patch(sceneId, {
         confirmOverwrite: true,
+        pendingMerged: merged ?? null,
         actionError:
           "Nell'editor ci sono modifiche non salvate: accettando la proposta andrebbero perse.",
       });
       return;
     }
-    patch(sceneId, { accepting: true, actionError: null, confirmOverwrite: false });
+    patch(sceneId, {
+      accepting: true,
+      actionError: null,
+      confirmOverwrite: false,
+      pendingMerged: null,
+    });
     try {
       // Lazy: canonicalize pulls Milkdown in.
       const { canonicalize } = await import("../lib/canonicalize");
-      const md = await canonicalize(splitSingleNewlines(j.proposal));
+      const md = await canonicalize(merged ?? splitSingleNewlines(j.proposal));
       const res = await StudioService.AcceptMerge(sceneId, j.snapshotRevisionId, md);
       if (e !== epoch) return;
       removeEntry(sceneId);
@@ -714,7 +727,8 @@ export const usePipelineStore = create<PipelineState>()(() => ({
     }
   },
 
-  cancelOverwrite: (sceneId) => patch(sceneId, { confirmOverwrite: false, actionError: null }),
+  cancelOverwrite: (sceneId) =>
+    patch(sceneId, { confirmOverwrite: false, pendingMerged: null, actionError: null }),
 
   restore: async () => {
     const e = epoch;

@@ -73,6 +73,9 @@ type RevisionSummary struct {
 	ModelUsed  string     `json:"modelUsed"`
 	WordCount  int        `json:"wordCount"`
 	CreatedAt  time.Time  `json:"createdAt"`
+	// Score is the score of the latest Reviewer report of this revision, nil
+	// when it was never reviewed.
+	Score *float64 `json:"score"`
 }
 
 // Draft is the working copy of a scene (ADR 0004). Autosave writes here.

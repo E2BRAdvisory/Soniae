@@ -153,6 +153,7 @@ describe("ReviewerPanel", () => {
           modelUsed: "m",
           wordCount: 1,
           createdAt: "",
+          score: null,
         },
       ],
     });
