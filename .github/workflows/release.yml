@@ -21,18 +21,30 @@ permissions:
 jobs:
   package:
     name: package (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { id: macos-universal, os_name: darwin, runner: macos-15, arch: universal }
-          - { id: windows-amd64, os_name: windows, runner: windows-2022, arch: amd64 }
-          - { id: linux-amd64, os_name: linux, runner: ubuntu-24.04, arch: amd64 }
-    defaults:
-      run:
-        shell: bash
+          - {
+              id: macos-universal,
+              os_name: darwin,
+              runner: macos-15,
+              arch: universal,
+            }
+          - {
+              id: windows-amd64,
+              os_name: windows,
+              runner: windows-2022,
+              arch: amd64,
+            }
+          - {
+              id: linux-amd64,
+              os_name: linux,
+              runner: ubuntu-24.04,
+              arch: amd64,
+            }
+    runs-on: ${{ matrix.runner }}
     env:
       # linuxdeploy (used by `wails3 generate appimage`) is itself an AppImage: no FUSE on runners.
       APPIMAGE_EXTRACT_AND_RUN: "1"
