@@ -16,5 +16,8 @@ export default defineConfig({
     setupFiles: ["./vitest.setup.ts"],
     css: false,
     restoreMocks: true,
+    // Interaction tests (user-event on MUI in jsdom) take 1-3 s alone; with one worker per
+    // file on every core the default 5 s is too tight and makes the suite flaky.
+    testTimeout: 15_000,
   },
 });

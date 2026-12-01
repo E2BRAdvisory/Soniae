@@ -58,6 +58,16 @@ describe("parseBlocks", () => {
   });
 });
 
+// CPU time of this process, not wall time: parallel test workers compete for the cores and
+// would make a wall-clock budget flaky. A quadratic parser would still cost seconds.
+const cpuNow = (): number => {
+  const proc = (globalThis as { process?: { cpuUsage?: () => { user: number; system: number } } })
+    .process;
+  if (!proc?.cpuUsage) return performance.now();
+  const u = proc.cpuUsage();
+  return (u.user + u.system) / 1000;
+};
+
 describe("performance on pathological text", () => {
   const N = 60_000;
   const cases: Record<string, string> = {
@@ -74,9 +84,9 @@ describe("performance on pathological text", () => {
   };
   for (const [name, text] of Object.entries(cases)) {
     it(`parses ${name} (60k characters) in under 50 ms`, () => {
-      const t0 = performance.now();
+      const t0 = cpuNow();
       const blocks = parseBlocks(text);
-      const ms = performance.now() - t0;
+      const ms = cpuNow() - t0;
       expect(blocks.length).toBeGreaterThan(0);
       expect(ms).toBeLessThan(50);
     });

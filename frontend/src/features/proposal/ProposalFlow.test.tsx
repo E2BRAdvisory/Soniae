@@ -73,6 +73,19 @@ import { EditorPane } from "../editor/EditorPane";
 
 const realNow = performance.now.bind(performance);
 
+/**
+ * CPU time of the test process in ms: unlike the wall clock it does not grow when the
+ * parallel workers preempt this one, so the 16 ms budget measures the work done per batch
+ * and not the load of the machine. Falls back to the wall clock where unavailable.
+ */
+const cpuNow = (): number => {
+  const proc = (globalThis as { process?: { cpuUsage?: () => { user: number; system: number } } })
+    .process;
+  if (!proc?.cpuUsage) return realNow();
+  const u = proc.cpuUsage();
+  return (u.user + u.system) / 1000;
+};
+
 function Harness() {
   usePipelineEvents();
   return <EditorPane />;
@@ -543,12 +556,12 @@ describe("rendering budget (NFR: < 16 ms per batch)", () => {
     const batch = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(4); // ~228 chars
     const times: number[] = [];
     for (let i = 0; i < 44; i++) {
-      const t0 = realNow();
+      const t0 = cpuNow();
       await act(async () => {
         chunk(batch);
         await vi.advanceTimersByTimeAsync(25);
       });
-      times.push(realNow() - t0);
+      times.push(cpuNow() - t0);
     }
     expect(proposal().textContent?.length).toBeGreaterThan(10_000);
     const max = Math.max(...times);
@@ -566,9 +579,9 @@ describe("rendering budget (NFR: < 16 ms per batch)", () => {
     const long = Array.from({ length: 60 }, (_, i) =>
       `Paragrafo ${i} con *enfasi* e **forza**. `.repeat(5),
     ).join("\n\n");
-    const t0 = realNow();
+    const t0 = cpuNow();
     await finishWith(long);
-    const render1 = realNow() - t0;
+    const render1 = cpuNow() - t0;
     console.info(`markdown render of ${long.length} chars: ${render1.toFixed(2)} ms`);
     expect(render1).toBeLessThan(100);
   });

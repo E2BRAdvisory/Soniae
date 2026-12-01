@@ -2,7 +2,7 @@
 
 Studio editoriale desktop **local-first** per scrivere opere narrative lunghe orchestrando più LLM, locali o cloud con chiavi proprie (BYOK), nei ruoli di **Writer**, **Reviewer** e **Summarizer**.
 
-> Stato: **M4 completata (frontend MVP): l'MVP è utilizzabile. M4e, M5 (Revisore, Auto-Refine, Sintetizzatore), M6 (diff e versioni), M7 (Anthropic, Gemini, consumo di token) e M8 (Focus, scorciatoie, preferenze) sono nel codice; l'E2E con la UI reale di M6–M8 è ancora da eseguire.** Crei un progetto `.soniae`, scrivi le scene in un editor Markdown con salvataggio automatico, generi con un modello locale (o OpenAI-compatible) e accetti il testo: la proposta AI arriva in streaming, non tocca mai la tua bozza e diventa una nuova revisione. Albero, Story Bible, Inspector e Model Matrix sono nell'interfaccia (la ricerca nel manoscritto è nell'interfaccia: Cmd/Ctrl+Maiusc+F); le chiavi API stanno nel keyring di sistema. Se interrompi una generazione con «Stop», il testo già scritto diventa una proposta parziale. Con «Write + Review» il Revisore giudica il testo (con «Auto-Refine» il Writer riscrive finché il punteggio supera la soglia, al massimo 3 cicli) e «Approva & Aggiorna Rolling Summary» aggiorna i riassunti che alimentano il contesto. Il diff a blocchi tra il tuo testo e la proposta, la cronologia delle versioni con ripristino e i provider Anthropic e Gemini (provati solo con server simulati) sono disponibili. Non ancora disponibili: l'export. Vedi [la verifica dell'MVP](docs/verifica-mvp.md).
+> Stato: **versione 1.0 in preparazione.** Il codice delle milestone M0–M10 è completo: progetti `.soniae`, editor Markdown con salvataggio automatico, Writer, Reviewer con Auto-Refine e Summarizer, diff a blocchi, cronologia con ripristino, ricerca, modalità Focus, provider locali e cloud (Anthropic e Gemini provati solo con server simulati) ed export in Markdown, DOCX ed EPUB 3. Prima del rilascio restano da fare l'E2E con la UI reale di M6–M9, le prove manuali su Windows e Linux, la verifica a mano dei file esportati (Word, Pages, e-reader, `epubcheck`) e la decisione su firma e notarizzazione di macOS (oggi solo firma ad hoc). Come si usa: [guida utente](docs/guida-utente.md). Come è stato verificato: [verifica](docs/verifica-mvp.md).
 
 ## Requisiti
 
@@ -20,6 +20,8 @@ task dev       # sviluppo con hot reload
 task ci        # tutti i controlli: binding aggiornati, vet, lint, typecheck, test, build
 task package   # pacchetto distribuibile (su macOS: bin/soniae.app)
 ```
+
+La CI (`.github/workflows/ci.yml`) esegue `task ci` su macOS e Ubuntu a ogni push su `main` e a ogni pull request. Il workflow `release.yml` costruisce i pacchetti per macOS arm64, Windows x64 e Linux; con un tag `vX.Y.Z` crea una release GitHub in bozza, e il tag deve coincidere con la versione in `build/config.yml`. Su Linux servono `libgtk-4-dev` e `libwebkitgtk-6.0-dev` (GTK 4 e WebKitGTK 6.0).
 
 `task --list` elenca tutti i comandi.
 
@@ -46,7 +48,7 @@ SONIAE_OLLAMA_MODEL=gemma3:1b-it-qat task test-ollama   # SONIAE_OLLAMA_URL, se 
 
 ## Layout della finestra principale
 
-- **Barra in alto:** «Progetto: nome.soniae», le viste (Manoscritto, Story Bible, Progetto), Focus e Model Matrix. «Diff v1/v2» confronta le ultime due versioni della scena; «Export» è visibile ma disabilitato (arriva con M9). Ci sono anche la ricerca, le Preferenze (tema, tipografia dell'editor) e le Scorciatoie da tastiera (Cmd/Ctrl+/).
+- **Barra in alto:** «Progetto: nome.soniae», le viste (Manoscritto, Story Bible, Progetto), Focus e Model Matrix. «Diff v1/v2» confronta le ultime due versioni della scena; «Export» apre il dialog di esportazione (Cmd/Ctrl+Maiusc+E). Ci sono anche la ricerca, le Preferenze (tema, tipografia dell'editor) e le Scorciatoie da tastiera (Cmd/Ctrl+/).
 - **Navigator** (a sinistra): atti, capitoli e scene con icona e badge di stato (● OK, ◐ Rev, ○ Bozza) e, sotto, la sezione **Story Bible** con le schede per categoria.
 - **Editor** (al centro): sopra, la barra del beat con «BEAT SCENA a.b», le schede collegate, «Genera»/Stop e «Write + Review» con l'opzione «Auto-Refine».
 - **Inspector** (a destra): beat, stato, schede collegate e cronologia delle revisioni (anteprima, confronto, ripristino), più il rapporto del Revisore e «Approva & Aggiorna Rolling Summary».
@@ -64,6 +66,7 @@ internal/store        persistenza SQLite del file .soniae, con migrazioni e FTS5
 internal/appconfig    configurazione dell'app fuori dal progetto (provider, ruoli, progetti recenti)
 internal/keyring      chiavi API nel keyring del sistema
 internal/llm          driver dei provider (OpenAI-compatible, Anthropic, Gemini), registro dei ruoli, SSE
+internal/export       export del manoscritto in Markdown, DOCX ed EPUB 3
 internal/engine       pipeline Writer, Reviewer e Summarizer: context packer, prompt, batching degli eventi, schemi JSON
 frontend/             React 19 + TypeScript + Vite + MUI
 frontend/src/bindings binding generati con "task gen" (non si modificano a mano)
@@ -74,6 +77,7 @@ Context/              specifica e diagrammi di riferimento (sola lettura)
 
 ## Documentazione
 
+- [Guida utente](docs/guida-utente.md)
 - [Specifica](Context/Specifiche.md)
 - [Decisioni architetturali (ADR)](docs/adr/README.md)
 - [Contratto dei servizi per il frontend](docs/contratto-servizi.md)

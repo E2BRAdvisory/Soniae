@@ -1,4 +1,4 @@
-# Verifica dell'MVP (M4), di M4e, di M5 e da eseguire per M6–M8
+# Verifica dell'MVP (M4), di M4e, di M5, resilienza di M10 e da eseguire per M6–M9
 
 Il cancello MVP del piano: un autore crea un progetto, scrive una scena, genera con un modello locale e accetta il testo. Questa pagina riporta come è stato verificato e con quale esito (2026-11-28), e che cosa non è stato provato.
 
@@ -44,7 +44,7 @@ Differenze rispetto al primo E2E: il modello è `openbmb/minicpm5-2b` (`gemma3:1
 | --- | --- |
 | 1. Schede e conteggi nel Navigator | Schede create via binding (non dall'interfaccia), per aggirare il difetto di layout descritto sotto. Conteggi: Personaggi 1, Luoghi 1 |
 | 2. Tag sulla scena | Chip e «BEAT SCENA 1.1» nella beat bar. Autosave a 3258 ms |
-| 3. «Genera» | «Write + Review» (2 istanze), «Diff v1/v2» ed «Export» disabilitati |
+| 3. «Genera» | «Write + Review» (2 istanze), «Diff v1/v2» ed «Export» disabilitati (all'epoca; «Export» è attivo dalla M9) |
 | 4. «Stop» a metà | Testo di 243 caratteri; da «Stop» a «Parziale» in 126 ms, circa 51 token/s. «Accetta» porta a v1 Umano (16 parole), v2 `writer_ai` (34), v3 Umano (34) |
 | 5. Status bar | Mostra il modello del Writer; «Salvato» avanza da 0 s a 4 s |
 | 6. Badge del Navigator | Passa da «○ Bozza» a «● OK». Vedi il rilievo sull'approvazione sotto |
@@ -103,6 +103,33 @@ Nel passo 6 il proxy ha contato **4 chiamate** al modello per una sola risposta 
 | 10. Tastiera e screen reader | Solo con Tab: «Vai all'editor», FocusBar, Navigator; con VoiceOver o equivalente l'annuncio «Modalità Focus attiva» | Ordine di tabulazione e annunci come descritti in [ADR 0019](adr/0019-focus-scorciatoie-preferenze-ui.md) |
 
 Limiti noti prima della prova: i test dei provider cloud usano solo `httptest`; Cmd/Ctrl+Maiusc+1 e +2 non sono stati provati su Windows e Linux; il rendering dei token resta misurato solo in jsdom.
+
+## M9: da verificare
+
+**Nessun esito è stato registrato.** L'export (Markdown, DOCX ed EPUB 3, [ADR 0010](adr/0010-export.md)) è nel codice e coperto da test automatici, che controllano la struttura degli archivi. Restano da provare a mano, con un manoscritto reale (titoli di atto e di scena, corsivi, grassetti, citazioni ed elenchi):
+
+| Passo | Cosa fare | Esito atteso da confermare |
+| --- | --- | --- |
+| 1. Word | Apri il `.docx` in Microsoft Word | Si apre senza avviso di riparazione; frontespizio, indice con collegamenti ai capitoli, titoli di atto, capitolo e scena, stacco di scena `* * *`, corsivi, grassetti e citazioni corretti |
+| 2. Pages | Apri il `.docx` in Pages | Come sopra; i collegamenti dell'indice portano al capitolo |
+| 3. Apple Books ed e-reader | Apri l'`.epub` in Apple Books e in almeno un altro e-reader | Il libro si apre; l'indice (documento di navigazione) è navigabile; titolo e autore nei metadati |
+| 4. `epubcheck` | Esegui `epubcheck` sull'`.epub` | Nessun errore; `mimetype` primo e non compresso |
+| 5. Scrittura | Esporta su un file già esistente, e in una cartella senza permessi | Il file esistente non viene toccato in caso di errore; l'errore è `io_error` |
+
+## M10: resilienza (kill -9)
+
+Prova eseguita il 2026-12-01 dal qa-engineer, con l'app compilata in modalità server (`go build -tags server`), `HOME` temporanea, binding chiamati via HTTP e un provider finto con streaming SSE (un token ogni 100 ms). L'obiettivo: dopo un `kill -9` il progetto si riapre senza perdite oltre al lavoro in volo.
+
+| Prova | Esito |
+| --- | --- |
+| Autosave | 3 run: `kill -9` dopo 295–374 ms, con `SaveDraft` da circa 14 KB in ciclo continuo. La bozza riaperta coincide con l'**ultimo salvataggio confermato**, byte per byte e per versione. Si perde solo il salvataggio in volo. `integrity_check` e `foreign_key_check` risultano ok |
+| Generazione | 3 run: `kill -9` a metà dello stream (1,1–1,4 s). La snapshot `human` c'è, la bozza è intatta, nessun job residuo. **Nessuna revisione `writer_ai`**: con `kill -9` il testo parziale si perde ([ADR 0015](adr/0015-macchina-stati-scena-partial-draft.md) copre solo gli annullamenti e le interruzioni gestite). Una nuova generazione dopo la riapertura riesce |
+
+Non coperti dalla prova:
+
+- `kill -9` durante le fasi `reviewing`, `refining` e durante il Summarizer.
+- Lo spegnimento della macchina (la durabilità dipende dal disco e dal WAL, non provata).
+- Il ritardo dell'autosave lato interfaccia (i 3 s di inattività): la prova chiama `SaveDraft` direttamente.
 
 ## Limiti
 

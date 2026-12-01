@@ -1,8 +1,13 @@
-import { useEffect } from "react";
-import { MatrixWindow } from "../features/matrix/MatrixWindow";
+import { lazy, useEffect } from "react";
 import { startUiPrefs } from "../stores/uiPrefsStore";
-import { MainStudio } from "./MainStudio";
+import { LazyBoundary, LoadingFallback } from "./lazy";
 import { useHashRoute } from "./useHashRoute";
+
+// One bundle, two windows: each window downloads only its own code.
+const MatrixWindow = lazy(() =>
+  import("../features/matrix/MatrixWindow").then((m) => ({ default: m.MatrixWindow })),
+);
+const MainStudio = lazy(() => import("./MainStudio").then((m) => ({ default: m.MainStudio })));
 
 /**
  * Root component: one bundle, two native windows told apart by the URL hash. Both load the
@@ -11,6 +16,9 @@ import { useHashRoute } from "./useHashRoute";
 export function App() {
   const route = useHashRoute();
   useEffect(() => startUiPrefs(), []);
-  if (route === "/matrix") return <MatrixWindow />;
-  return <MainStudio />;
+  return (
+    <LazyBoundary fallback={<LoadingFallback />}>
+      {route === "/matrix" ? <MatrixWindow /> : <MainStudio />}
+    </LazyBoundary>
+  );
 }

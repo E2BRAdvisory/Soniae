@@ -15,7 +15,7 @@ Ogni ADR ha: tabella con stato, data, requisiti interessati e deviazione dalla s
 | [0007](0007-diff-merge.md) | Diff e merge a blocchi | Accettata |
 | [0008](0008-rolling-summary.md) | Rolling summary | Proposta |
 | [0009](0009-budget-token.md) | Budget dei token | Accettata; [emendamento M4e](0009-budget-token.md#emendamento-m4e) e [emendamento M7](0009-budget-token.md#emendamento-m7) Proposta |
-| [0010](0010-export.md) | Export | Proposta |
+| [0010](0010-export.md) | Export | Proposta (implementata in M9); compatibilità con Word, Pages ed e-reader da verificare a mano |
 | [0011](0011-contratto-eventi-tipizzato.md) | Contratto eventi tipizzato con `RegisterEvent` | Accettata |
 | [0012](0012-reasoning-e-adattamento-parametri.md) | Reasoning dei modelli e adattamento dei parametri | Accettata |
 | [0013](0013-eventi-applicativi-menu-chiusura.md) | Eventi applicativi, menu nativo e handshake di chiusura | Accettata |

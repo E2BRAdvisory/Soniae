@@ -8,7 +8,7 @@
  * line ticks on its own timer. The finished proposal is shown as formatted
  * Markdown.
  */
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { lazy, useEffect, useRef, useState, type RefObject } from "react";
 import {
   Alert,
   Box,
@@ -21,6 +21,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useShallow } from "zustand/react/shallow";
+import { LazyBoundary, LoadingFallback } from "../../app/lazy";
 import { AppService } from "../../lib/backend";
 import { messageForCode, userMessage, type ErrorCode } from "../../lib/errors";
 import {
@@ -30,9 +31,14 @@ import {
   type JobError,
   type PipelineStateSnapshot,
 } from "../../stores/pipelineStore";
+import { createParagraphWriter } from "./paragraphWriter";
 import { stageLabel, throughputText } from "./format";
 import { MarkdownView } from "./MarkdownView";
-import { ProposalDiff } from "./ProposalDiff";
+
+// The diff engine (jsdiff) loads the first time the author opens the «Diff» tab.
+const ProposalDiff = lazy(() =>
+  import("./ProposalDiff").then((m) => ({ default: m.ProposalDiff })),
+);
 
 const MODEL_MATRIX_CODES: ReadonlySet<ErrorCode> = new Set([
   "role_not_configured",
@@ -53,7 +59,7 @@ const HINTS: Partial<Record<ErrorCode, string>> = {
     "Suggerimento: riduci i paragrafi di contesto o le schede collegate, oppure scegli un modello con una finestra più ampia.",
 };
 
-/** Writes the streamed field into a text node, outside React's render cycle. */
+/** Writes the streamed field into paragraph text nodes, outside React's render cycle. */
 function StreamingText({
   sceneId,
   field,
@@ -69,12 +75,13 @@ function StreamingText({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const node = document.createTextNode("");
-    host.appendChild(node);
+    const writer = createParagraphWriter(host);
+    let last = "";
     const apply = (s: PipelineStateSnapshot) => {
       const text = s.byScene[sceneId]?.[field] ?? "";
-      if (node.data === text) return;
-      node.data = text;
+      if (text === last) return;
+      last = text;
+      writer.write(text);
       const scroller = scrollRef?.current;
       if (scroller && stickRef?.current) scroller.scrollTop = scroller.scrollHeight;
     };
@@ -82,7 +89,7 @@ function StreamingText({
     const off = usePipelineStore.subscribe(apply);
     return () => {
       off();
-      node.remove();
+      writer.dispose();
     };
   }, [sceneId, field, scrollRef, stickRef]);
   return (
@@ -331,6 +338,7 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
                 </Typography>
               )}
               <StreamingText
+                key={job.iteration}
                 sceneId={sceneId}
                 field="proposal"
                 scrollRef={scrollRef}
@@ -340,7 +348,9 @@ export function ProposalPane({ sceneId }: { sceneId: string }) {
           )}
           {job.status === "completed" &&
             (tab === "diff" ? (
-              <ProposalDiff sceneId={sceneId} />
+              <LazyBoundary fallback={<LoadingFallback />}>
+                <ProposalDiff sceneId={sceneId} />
+              </LazyBoundary>
             ) : (
               <ProposalMarkdown sceneId={sceneId} />
             ))}

@@ -1,0 +1,140 @@
+name: Release
+
+# Builds and packages Soniae on the three target OSes and, for a pushed tag,
+# creates a DRAFT GitHub Release with the artifacts. workflow_dispatch builds
+# the packages and uploads them as workflow artifacts only (no release).
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-14
+          - name: windows-x64
+            os: windows-latest
+          # Wails v3 uses GTK 4 / WebKitGTK 6.0 by default: not available on Ubuntu 22.04.
+          - name: linux-x64
+            os: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      # linuxdeploy (used by `wails3 generate appimage`) is itself an AppImage: no FUSE on runners.
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Enable Corepack (Yarn 4, version pinned by frontend/package.json)
+        run: corepack enable
+
+      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2.0.0
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Linux build dependencies (GTK 4 and WebKitGTK 6.0, Wails v3 default stack)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config file libgtk-4-dev libwebkitgtk-6.0-dev libfuse2t64
+
+      - name: Install NSIS (Windows installer)
+        if: runner.os == 'Windows'
+        run: |
+          choco install nsis -y --no-progress
+          echo "C:\Program Files (x86)\NSIS" >> "$GITHUB_PATH"
+
+      - name: Check that the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          cfg=$(sed -n 's/^  version: "\(.*\)".*/\1/p' build/config.yml | head -n1)
+          echo "tag=$tag build/config.yml=$cfg"
+          test "$tag" = "$cfg"
+
+      - name: task ci
+        run: task ci
+
+      - name: task package
+        run: task package
+        # macOS: ad hoc signature only (no Developer ID, no notarization). To sign and
+        # notarize, import the certificate into a temporary keychain and run
+        # `task darwin:sign:notarize` instead, with secrets such as:
+        #   MACOS_CERTIFICATE (base64 .p12), MACOS_CERTIFICATE_PASSWORD,
+        #   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_SPECIFIC_PASSWORD
+        # env:
+        #   MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+        #   MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        #   APPLE_ID: ${{ secrets.APPLE_ID }}
+        #   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        #   APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+
+      - name: Collect artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          # Branch names (workflow_dispatch) may contain "/" or other characters unsafe in file names.
+          ver="$(printf '%s' "${GITHUB_REF_NAME:-dev}" | sed 's/[^A-Za-z0-9._-]/-/g')"
+          case "${RUNNER_OS}" in
+            macOS)
+              ditto -c -k --keepParent bin/soniae.app "dist/Soniae-${ver}-macos-arm64.zip"
+              ;;
+            Windows)
+              cp bin/soniae-amd64-installer.exe "dist/Soniae-${ver}-windows-x64-installer.exe"
+              ;;
+            Linux)
+              for f in bin/*.AppImage; do cp "$f" "dist/Soniae-${ver}-linux-$(basename "$f")"; done
+              for f in bin/*.deb; do cp "$f" "dist/Soniae-${ver}-linux-$(basename "$f")"; done
+              ;;
+          esac
+          ls -la dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: soniae-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: draft GitHub Release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          pattern: soniae-*
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          draft: true
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          files: dist/*

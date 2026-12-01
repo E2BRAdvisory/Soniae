@@ -1,5 +1,4 @@
 import {
-  Alert,
   Box,
   Button,
   CircularProgress,
@@ -111,14 +110,5 @@ export function StartScreen() {
         </Stack>
       </Paper>
     </Box>
-  );
-}
-
-/** Inline error used by the start screen and the workspace. */
-export function ProjectErrorAlert({ message, onClose }: { message: string; onClose: () => void }) {
-  return (
-    <Alert severity="error" onClose={onClose} role="alert">
-      {message}
-    </Alert>
   );
 }

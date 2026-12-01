@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, type FocusEvent } from "react";
+import { lazy, useCallback, type FocusEvent } from "react";
+import { LazyBoundary } from "../../app/lazy";
 import {
   Alert,
   Box,
@@ -156,7 +157,7 @@ export function EditorPane() {
             )}
             {loadStatus === "ready" && (
               <EditorErrorBoundary>
-                <Suspense
+                <LazyBoundary
                   fallback={
                     <Stack direction="row" spacing={1} sx={{ p: 3, alignItems: "center" }}>
                       <CircularProgress size={16} />
@@ -172,7 +173,7 @@ export function EditorPane() {
                     onReady={onReady}
                     readOnly={locked}
                   />
-                </Suspense>
+                </LazyBoundary>
               </EditorErrorBoundary>
             )}
           </Box>

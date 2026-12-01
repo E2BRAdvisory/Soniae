@@ -17,7 +17,7 @@
         PackageDisplayName="Soniae"
         PublisherName="CN=Efrem Ropelato"
         PublisherDisplayName="Efrem Ropelato"
-        Version="0.1.0.0"
+        Version="1.0.0.0"
         PackageDescription="Studio editoriale local-first per opere narrative con LLM">
         <Capabilities>
             <Capability Name="runFullTrust" />
