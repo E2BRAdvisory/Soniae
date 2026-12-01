@@ -26,11 +26,12 @@ func TestRecentsOrderDedupAndLimit(t *testing.T) {
 	if len(list) != MaxRecents {
 		t.Fatalf("len = %d, want %d", len(list), MaxRecents)
 	}
-	if list[0].Path != "/p/5.soniae" || list[0].Title != "Renamed" {
+	// Paths are stored canonical (absolute): "D:\p\5.soniae" on Windows.
+	if list[0].Path != canonical("/p/5.soniae") || list[0].Title != "Renamed" {
 		t.Errorf("head = %+v", list[0])
 	}
-	if list[1].Path != "/p/11.soniae" {
-		t.Errorf("second = %q, want /p/11.soniae", list[1].Path)
+	if want := canonical("/p/11.soniae"); list[1].Path != want {
+		t.Errorf("second = %q, want %q", list[1].Path, want)
 	}
 	seen := map[string]bool{}
 	for _, e := range list {
@@ -40,7 +41,7 @@ func TestRecentsOrderDedupAndLimit(t *testing.T) {
 		seen[e.Path] = true
 	}
 	// The oldest entries fell off.
-	if seen["/p/0.soniae"] || seen["/p/1.soniae"] {
+	if seen[canonical("/p/0.soniae")] || seen[canonical("/p/1.soniae")] {
 		t.Errorf("entries beyond the limit survived: %v", seen)
 	}
 }
