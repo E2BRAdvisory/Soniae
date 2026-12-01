@@ -27,6 +27,6 @@ TR-05 descrive la Main Studio Window a tre pannelli (Navigator, Editor/Diff, Ins
 
 ## Conseguenze
 
-- Tre pulsanti sono visibili ma inattivi finché non arrivano M5, M6 e M9. Aggiornamento: «Write + Review» è attivo dalla M5 e «Diff v1/v2» dalla M6 (confronta le ultime due versioni della scena); resta disabilitato solo «Export» (M9). Dal M8 la top bar ha anche i pulsanti di ricerca, Preferenze e Scorciatoie ([ADR 0019](0019-focus-scorciatoie-preferenze-ui.md)).
+- Tre pulsanti sono visibili ma inattivi finché non arrivano M5, M6 e M9. Aggiornamento: «Write + Review» è attivo dalla M5 e «Diff v1/v2» dalla M6 (confronta le ultime due versioni della scena); resta disabilitato solo «Export» (M9). Aggiornamento M9: anche «Export» è attivo e apre il dialog «Esporta manoscritto» ([ADR 0010](0010-export.md)). Dal M8 la top bar ha anche i pulsanti di ricerca, Preferenze e Scorciatoie ([ADR 0019](0019-focus-scorciatoie-preferenze-ui.md)).
 - Cambiano i test frontend di Navigator, EditorPane, ProposalFlow e degli store coinvolti.
 - Il diagramma resta un riferimento: dove diverge dalla specifica vale la specifica.

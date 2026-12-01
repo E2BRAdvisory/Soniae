@@ -1,6 +1,6 @@
 # Contratto dei servizi Go per il frontend
 
-Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M8**: ProjectService (M1, con `GetOpenProject`), ProviderService (M2; M7 `CheckProviders` e `TestCritique`, driver Anthropic e Gemini), StudioService (M3 Writer; M5 Reviewer, Auto-Refine, Summarizer, `ApproveScene`; M6 `RestoreRevision`; M7 consumo) e AppService (M4 finestre e uscita; M8 preferenze dell'interfaccia) sono reali.
+Guida per chi sviluppa l'interfaccia (M4a): come chiamare i servizi Go dai binding TypeScript, che errori aspettarsi, quali eventi arrivano e quali regole rispettare. Il contratto è quello **implementato a fine M10**: ProjectService (M1, con `GetOpenProject`; M9 `ExportManuscript` e `ChooseExportPath`), ProviderService (M2; M7 `CheckProviders` e `TestCritique`, driver Anthropic e Gemini), StudioService (M3 Writer; M5 Reviewer, Auto-Refine, Summarizer, `ApproveScene`; M6 `RestoreRevision`; M7 consumo) e AppService (M4 finestre e uscita; M8 preferenze dell'interfaccia) sono reali.
 
 I binding sono generati con `task gen` in `frontend/src/bindings/github.com/efremropelato/soniae/internal/` e non si modificano a mano. Per i tipi e la loro documentazione la fonte è `domain/models.ts` e `services/models.ts` in quella cartella; i commenti vengono dal codice Go.
 
@@ -23,6 +23,7 @@ Tutti i metodi, salvo ciclo di vita, dialog, progetti recenti e `GetOpenProject`
 | --- | --- | --- | --- |
 | `ChooseProjectToOpen` | nessuno | `string` | Dialog nativo di apertura, filtro `*.soniae`. `""` se l'utente annulla. |
 | `ChooseProjectToCreate` | `suggestedName: string` | `string` | Dialog nativo di salvataggio. `""` se annullato. Aggiunge `.soniae` al nome suggerito se manca. |
+| `ChooseExportPath` | `format: string, suggestedName: string` | `string` | Dialog nativo di salvataggio per l'export, con un solo filtro sull'estensione del formato (`md`, `docx` o `epub`; altro: `invalid_input`). Il nome suggerito vuoto vale `Manoscritto`; l'estensione è aggiunta se manca. `""` se annullato. |
 | `CreateProject` | `path: string, title: string` | `ProjectMeta` | Crea e apre il file; aggiunge `.soniae` se manca; chiude il progetto precedente. La cartella deve esistere; il file non deve esistere. |
 | `OpenProject` | `path: string` | `ProjectMeta` | Apre un `.soniae` esistente (con migrazione) e chiude il precedente. Se l'apertura fallisce, il progetto corrente resta aperto. |
 | `CloseProject` | nessuno | `void` | Esegue il checkpoint e chiude. Idempotente. |
@@ -77,6 +78,32 @@ Gerarchia: atti alla radice, capitoli negli atti, scene nei capitoli. Il passagg
 | `Search` | `query: string, limit: number` | `SearchHit[] \| null` | Ricerca full-text su titoli e bozze. `limit` <= 0 vale 50; massimo 200. Query vuota: elenco vuoto. |
 
 `SearchHit`: `{ sceneId, title, snippet }`; nello `snippet` i termini trovati sono tra `«` e `»`.
+
+### Export ([ADR 0010](adr/0010-export.md))
+
+| Metodo | Parametri | Ritorno | Note |
+| --- | --- | --- | --- |
+| `ExportManuscript` | `in: ExportInput` | `ExportResult` | Compila il manoscritto del progetto aperto e lo scrive in `in.path` come Markdown, DOCX o EPUB 3. |
+
+`ExportInput`: `{ format, path, statuses, includeSceneTitles, includeActTitles, subtitle, author, overwrite }`.
+
+- `format`: `md`, `docx` o `epub`; altro è `invalid_input`.
+- `path`: percorso assoluto del file. L'estensione del formato è **sempre** aggiunta se manca, quindi la destinazione non può mai essere il file `.soniae` aperto. Percorso vuoto, relativo, con cartella inesistente o che è una cartella: `invalid_input`.
+- `overwrite`: `false` di default. Se la destinazione esiste e `overwrite` è `false`, l'errore è `file_exists` e il file non è toccato; con `true` il file è sostituito e ne mantiene i permessi.
+- `statuses`: stati delle scene da includere (`draft`, `in_review`, `needs_revision`, `approved`); vuoto = tutte. Uno stato sconosciuto è `invalid_input`.
+- `includeSceneTitles`, `includeActTitles`: stampano i titoli delle scene e degli atti (gli atti diventano «parti»). Senza titoli di scena le scene di un capitolo sono separate da `* * *` in tutti e tre i formati.
+- `subtitle`, `author`: facoltativi, per il frontespizio. Il progetto non ha questi campi, per questo stanno nell'input. La lingua del documento è fissa, `it`.
+
+`ExportResult`: `{ path, bytes, scenes, chapters, words }`; `path` è il file scritto, con l'estensione aggiunta.
+
+Regole:
+
+- Il testo di ogni scena è la **bozza di lavoro** (`scene_drafts`), cioè quello che l'editor mostra, non la revisione attiva. Il frontend completa l'autosave prima di chiamare il metodo (`useSceneStore.flush()`) e, se non riesce, non esporta.
+- Sono saltate le scene senza testo e i capitoli rimasti senza scene. Se non resta nessuna scena: `nothing_to_export`.
+- La scrittura è atomica: file temporaneo nella stessa cartella, `sync`, poi rinomina. In caso di errore un file già esistente non viene toccato. Un guasto di scrittura è `io_error`.
+- La compilazione avviene sotto il lock di lettura del progetto, la scrittura fuori: un disco lento non blocca la chiusura del progetto.
+- Il dialog nativo non esiste in modalità server: il campo del percorso dell'interfaccia resta sempre editabile.
+- La scorciatoia Cmd/Ctrl+Maiusc+E apre il dialog «Esporta manoscritto». È solo del frontend (`useGlobalShortcuts`): non c'è una voce del menu nativo né un evento `soniae:menu`.
 
 ## ProviderService
 
@@ -265,7 +292,7 @@ I messaggi non contengono SQL né percorsi completi. Il messaggio di un errore `
 | Codice | Quando avviene |
 | --- | --- |
 | `not_found` | Nodo, scena, revisione, scheda Bible, bozza, job o file di progetto inesistenti. |
-| `invalid_input` | Argomenti malformati o fuori range: titolo vuoto, percorso vuoto o con `?`, tipo/stato/categoria sconosciuti, `details` non oggetto JSON, impostazioni fuori range, file di progetto già esistente alla creazione, destinazione della copia già esistente, file che non è un progetto Soniae, `status` su un atto o capitolo, collegare una Bible a un nodo che non è una scena. |
+| `invalid_input` | Argomenti malformati o fuori range: titolo vuoto, percorso vuoto o con `?` (per l'export anche relativo o in una cartella inesistente), formato di export sconosciuto, tipo/stato/categoria sconosciuti, `details` non oggetto JSON, impostazioni fuori range, file di progetto già esistente alla creazione, destinazione della copia già esistente, file che non è un progetto Soniae, `status` su un atto o capitolo, collegare una Bible a un nodo che non è una scena. |
 | `invalid_hierarchy` | Nodo in un genitore non valido (atto non alla radice, capitolo fuori da un atto, scena fuori da un capitolo) o spostamento sotto sé stesso o un proprio discendente. |
 | `draft_conflict` | `SaveDraft` con `expectedVersion` diversa dalla `draftVersion` attuale. Anche dalla pipeline: la bozza è cambiata due volte mentre il job partiva (arriva come `soniae:pipeline:error`). |
 | `scene_busy` | `RunScenePipeline`, `ApproveScene` o `RestoreRevision` su una scena che ha già un job in corso. |
@@ -290,6 +317,9 @@ I messaggi non contengono SQL né percorsi completi. Il messaggio di un errore `
 | `unsupported_kind` | Tipo di provider sconosciuto al registro dei driver. Dal M7 `anthropic` e `gemini` hanno il loro driver e non lo producono più. |
 | `keyring_unavailable` | Il keyring di sistema non è utilizzabile (su Linux serve un Secret Service come gnome-keyring o KWallet). Non c'è fallback in chiaro. |
 | `reasoning_exhausted` | Il modello ha speso tutti i token di output nel ragionamento senza produrre testo: alzare `maxOutputTokens` o impostare `reasoningEffort` a `none`. |
+| `nothing_to_export` | `ExportManuscript`: nessuna scena con testo corrisponde agli stati scelti. |
+| `file_exists` | `ExportManuscript`: la destinazione esiste già e `overwrite` è `false`. |
+| `io_error` | `ExportManuscript`: il file di destinazione non si può scrivere (permessi, disco pieno). L'eventuale file esistente resta intatto. |
 | `internal` | Qualsiasi altro errore, registrato nei log lato Go. |
 
 ## Eventi push (TR-04)

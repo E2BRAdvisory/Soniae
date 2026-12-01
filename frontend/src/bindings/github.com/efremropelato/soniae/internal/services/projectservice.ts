@@ -23,6 +23,15 @@ import * as domain$0 from "../domain/models.js";
 import * as $models from "./models.js";
 
 /**
+ * ChooseExportPath shows the native save dialog for an export in the given
+ * format ("md", "docx" or "epub"), pre-filled with suggestedName and filtered
+ * on the format extension. It returns "" when the user cancels.
+ */
+export function ChooseExportPath(format: string, suggestedName: string): $CancellablePromise<string> {
+    return $Call.ByID(463039470, format, suggestedName);
+}
+
+/**
  * ChooseProjectToCreate shows the native save dialog, pre-filled with
  * suggestedName. It returns "" when the user cancels.
  */
@@ -73,6 +82,17 @@ export function DeleteBibleEntry(id: string): $CancellablePromise<void> {
  */
 export function DeleteNode(id: string): $CancellablePromise<void> {
     return $Call.ByID(4217520457, id);
+}
+
+/**
+ * ExportManuscript compiles the open project and writes it to in.Path as
+ * Markdown, DOCX or EPUB 3 (FR-04.3). The text of each scene is its current
+ * working draft, i.e. what the editor shows: the frontend flushes the
+ * autosave first. The file is written atomically. Errors: invalid_input
+ * (format, status, path), no_project_open, nothing_to_export, file_exists (destination exists and Overwrite is false), io_error.
+ */
+export function ExportManuscript($in: $models.ExportInput): $CancellablePromise<$models.ExportResult> {
+    return $Call.ByID(1419313696, $in);
 }
 
 /**

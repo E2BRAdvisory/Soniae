@@ -30,6 +30,9 @@ export const ERROR_CODES = [
   "role_not_configured",
   "unsupported_kind",
   "keyring_unavailable",
+  "nothing_to_export",
+  "io_error",
+  "file_exists",
   "reasoning_exhausted",
   "internal",
 ] as const;
@@ -103,6 +106,11 @@ const MESSAGES: Record<ErrorCode, string> = {
   unsupported_kind: "Questo tipo di provider non è ancora supportato.",
   keyring_unavailable:
     "Il portachiavi del sistema non è disponibile: la chiave API non può essere salvata.",
+  nothing_to_export:
+    "Non c'è niente da esportare: nessuna scena con testo corrisponde agli stati scelti.",
+  io_error:
+    "Non sono riuscito a scrivere il file: controlla che la cartella esista e che tu possa scriverci.",
+  file_exists: "Esiste già un file con questo nome nella destinazione scelta.",
   reasoning_exhausted:
     "Il modello ha speso tutti i token nel ragionamento: alza i token di output o imposta lo sforzo di ragionamento su «none».",
   internal: "Errore interno. Riprova; se persiste, controlla i log dell'app.",

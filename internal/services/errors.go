@@ -10,6 +10,7 @@ import (
 
 	"github.com/efremropelato/soniae/internal/domain"
 	"github.com/efremropelato/soniae/internal/engine"
+	"github.com/efremropelato/soniae/internal/export"
 	"github.com/efremropelato/soniae/internal/keyring"
 	"github.com/efremropelato/soniae/internal/llm"
 	"github.com/efremropelato/soniae/internal/store"
@@ -55,6 +56,11 @@ const (
 	// the structured output the schema requires, even after one retry.
 	CodeReviewInvalidJSON  ErrorCode = "review_invalid_json"
 	CodeSummaryInvalidJSON ErrorCode = "summary_invalid_json"
+
+	// Export errors (M9).
+	CodeNothingToExport ErrorCode = "nothing_to_export"
+	CodeIOError         ErrorCode = "io_error"
+	CodeFileExists      ErrorCode = "file_exists"
 )
 
 // AppError is the error type returned by the binding methods.
@@ -132,6 +138,12 @@ func toAppError(err error) error {
 		code = CodeNotFound
 	case errors.Is(err, engine.ErrShutdown):
 		code = CodeShuttingDown
+	case errors.Is(err, domain.ErrNothingToExport):
+		code = CodeNothingToExport
+	case errors.Is(err, domain.ErrFileExists):
+		code = CodeFileExists
+	case errors.Is(err, export.ErrIO):
+		code = CodeIOError
 	case errors.Is(err, domain.ErrSceneBusy):
 		code = CodeSceneBusy
 	case errors.Is(err, domain.ErrModeNotAvailable):
@@ -176,6 +188,12 @@ func toAppError(err error) error {
 		msg = "the Reviewer did not return a valid report, even after a retry: try a more capable model or a lower temperature"
 	case CodeSummaryInvalidJSON:
 		msg = "the Summarizer did not return a valid summary, even after a retry: try a more capable model"
+	case CodeNothingToExport:
+		msg = "no scene with text matches the selected states: nothing to export"
+	case CodeFileExists:
+		msg = "the destination file already exists: confirm to overwrite it or choose another name"
+	case CodeIOError:
+		msg = "could not write the file: check the destination folder and its permissions"
 	case CodeShuttingDown:
 		msg = "the application is shutting down"
 	case CodeAuth, CodeRateLimited, CodeContextLength, CodeProviderBadRequest, CodeProviderUnavailable,

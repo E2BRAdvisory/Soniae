@@ -193,14 +193,10 @@ describe("studio", () => {
     expect(bar).toHaveTextContent("Writer: non configurato");
   });
 
-  it("shows Export disabled with its milestone, Diff v1/v2 disabled without a scene; Write + Review lives in the beat bar", async () => {
+  it("shows Export enabled, Diff v1/v2 disabled without a scene; Write + Review lives in the beat bar", async () => {
     await openStudio();
     const header = screen.getByRole("banner");
-    const exportBtn = within(header).getByRole("button", { name: "Export" });
-    expect(exportBtn).toBeDisabled();
-    await userEvent.hover(exportBtn.parentElement as HTMLElement);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("Disponibile con M9");
-    await userEvent.unhover(exportBtn.parentElement as HTMLElement);
+    expect(within(header).getByRole("button", { name: "Export" })).toBeEnabled();
 
     const diffBtn = within(header).getByRole("button", { name: "Diff v1/v2" });
     expect(diffBtn).toBeDisabled();

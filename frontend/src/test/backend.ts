@@ -55,6 +55,8 @@ export const ProjectService = {
   DeleteBibleEntry: vi.fn(),
   LinkBible: vi.fn(),
   Search: vi.fn(),
+  ChooseExportPath: vi.fn(),
+  ExportManuscript: vi.fn(),
 };
 
 export const AppService = {

@@ -25,6 +25,8 @@ export type {
     ConfigChangedEvent,
     CritiqueTestInput,
     CritiqueTestResult,
+    ExportInput,
+    ExportResult,
     MenuEvent,
     OpenProjectInfo,
     PingResult,

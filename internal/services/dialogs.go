@@ -15,6 +15,9 @@ const projectExt = ".soniae"
 type dialogs interface {
 	ChooseOpenPath() (string, error)
 	ChooseSavePath(suggestedFilename string) (string, error)
+	// ChooseExportPath shows a save dialog with a single filter on the
+	// extension ext (with the dot) described by label.
+	ChooseExportPath(suggestedFilename, ext, label string) (string, error)
 }
 
 // LazyDialogs is a dialogs implementation whose target is set after
@@ -58,6 +61,14 @@ func (l *LazyDialogs) ChooseSavePath(name string) (string, error) {
 	return "", nil
 }
 
+// ChooseExportPath implements dialogs.
+func (l *LazyDialogs) ChooseExportPath(name, ext, label string) (string, error) {
+	if d := l.target(); d != nil {
+		return d.ChooseExportPath(name, ext, label)
+	}
+	return "", nil
+}
+
 type wailsDialogs struct{ app *application.App }
 
 func (w wailsDialogs) ChooseOpenPath() (string, error) {
@@ -66,6 +77,18 @@ func (w wailsDialogs) ChooseOpenPath() (string, error) {
 		CanChooseFiles(true).
 		CanChooseDirectories(false).
 		AddFilter("Progetto Soniae", "*"+projectExt)
+	if win := w.app.Window.Current(); win != nil {
+		d.AttachToWindow(win)
+	}
+	return d.PromptForSingleSelection()
+}
+
+func (w wailsDialogs) ChooseExportPath(name, ext, label string) (string, error) {
+	d := w.app.Dialog.SaveFile().
+		SetMessage("Esporta manoscritto").
+		CanCreateDirectories(true).
+		SetFilename(name).
+		AddFilter(label, "*"+ext)
 	if win := w.app.Window.Current(); win != nil {
 		d.AttachToWindow(win)
 	}

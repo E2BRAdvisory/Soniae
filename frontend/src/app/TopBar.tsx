@@ -21,6 +21,7 @@ import {
   ViewSidebarIcon,
 } from "../features/navigator/icons";
 import { ariaKeyShortcuts, withShortcut } from "../lib/shortcuts";
+import { useExportStore } from "../stores/exportStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useRevisionsStore } from "../stores/revisionsStore";
 import { useSceneStore } from "../stores/sceneStore";
@@ -29,9 +30,6 @@ import { useUiStore, type StudioView } from "../stores/uiStore";
 import { FOCUS_TOGGLE_ID, toggleFocusMode } from "./focusMode";
 import { VIEW_TABS } from "./views";
 import { switchView } from "./viewActions";
-
-/** Actions shown ahead of their milestone: visible but disabled, the tooltip says when (ADR 0017). */
-const UPCOMING_ACTIONS = [{ label: "Export", milestone: "M9" }] as const;
 
 /** Top bar: project file, panel toggles, focus mode and the Model Matrix window. */
 export function TopBar() {
@@ -57,6 +55,7 @@ export function TopBar() {
   const revisionsScene = useRevisionsStore((s) => s.sceneId);
   const openCompare = useRevisionsStore((s) => s.openCompare);
   const openSearch = useSearchStore((s) => s.openDialog);
+  const openExport = useExportStore((s) => s.openDialog);
   // Items are newest first: compare the last two versions (the previous against the latest).
   const canCompare = !!sceneId && revisionsScene === sceneId && revisions.length >= 2;
   const [matrixError, setMatrixError] = useState<string | null>(null);
@@ -134,15 +133,16 @@ export function TopBar() {
             </Button>
           </span>
         </Tooltip>
-        {UPCOMING_ACTIONS.map((a) => (
-          <Tooltip key={a.label} title={`Disponibile con ${a.milestone}`}>
-            <span>
-              <Button size="small" disabled>
-                {a.label}
-              </Button>
-            </span>
-          </Tooltip>
-        ))}
+        <Tooltip title={withShortcut("Esporta il manoscritto in Markdown, DOCX o EPUB", "export")}>
+          <Button
+            size="small"
+            aria-label="Export"
+            aria-keyshortcuts={ariaKeyShortcuts("export")}
+            onClick={openExport}
+          >
+            Export
+          </Button>
+        </Tooltip>
         <Tabs
           value={view}
           onChange={(_e, next: StudioView) => void switchView(next)}

@@ -82,6 +82,53 @@ export interface CritiqueTestResult {
 }
 
 /**
+ * ExportInput is the payload of ProjectService.ExportManuscript.
+ */
+export interface ExportInput {
+    /**
+     * Format is "md", "docx" or "epub".
+     */
+    "format": string;
+
+    /**
+     * Path is the destination file; the extension of the format is added
+     * when missing.
+     */
+    "path": string;
+
+    /**
+     * Statuses keeps the scenes in these states (draft, in_review,
+     * needs_revision, approved); empty means all.
+     */
+    "statuses": string[] | null;
+    "includeSceneTitles": boolean;
+    "includeActTitles": boolean;
+
+    /**
+     * Subtitle and Author are optional title page fields.
+     */
+    "subtitle": string;
+    "author": string;
+
+    /**
+     * Overwrite allows replacing an existing destination file; without it an
+     * existing file yields file_exists and is left untouched.
+     */
+    "overwrite": boolean;
+}
+
+/**
+ * ExportResult describes a written export file.
+ */
+export interface ExportResult {
+    "path": string;
+    "bytes": number;
+    "scenes": number;
+    "chapters": number;
+    "words": number;
+}
+
+/**
  * MenuEvent is the payload of soniae:menu: one of the Menu* actions.
  */
 export interface MenuEvent {

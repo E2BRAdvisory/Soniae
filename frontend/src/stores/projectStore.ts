@@ -6,6 +6,7 @@ import { usePipelineStore } from "./pipelineStore";
 import { useProjectMetaStore } from "./projectMetaStore";
 import { useRevisionsStore } from "./revisionsStore";
 import { useSceneStore } from "./sceneStore";
+import { useExportStore } from "./exportStore";
 import { useSearchStore } from "./searchStore";
 import { useStatsStore } from "./statsStore";
 import { useTreeStore } from "./treeStore";
@@ -69,6 +70,7 @@ function resetWorkspace() {
   useProjectMetaStore.getState().reset();
   useRevisionsStore.getState().reset();
   useSearchStore.getState().reset();
+  useExportStore.getState().reset();
   useUiStore.getState().reset();
 }
 

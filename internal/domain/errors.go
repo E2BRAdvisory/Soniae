@@ -33,4 +33,10 @@ var (
 	// ErrContextOverflow reports a prompt that does not fit the model
 	// context window even after trimming the optional parts.
 	ErrContextOverflow = errors.New("prompt does not fit the model context window")
+	// ErrNothingToExport reports an export whose status filter leaves no
+	// scene with text.
+	ErrNothingToExport = errors.New("nothing to export")
+	// ErrFileExists reports an export whose destination already exists and
+	// the caller did not ask to overwrite it.
+	ErrFileExists = errors.New("destination file already exists")
 )

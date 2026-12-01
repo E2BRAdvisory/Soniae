@@ -1,4 +1,11 @@
-/** File name of a project path (either separator): «Progetto: nome.soniae». */
+/** «1,2 MB» / «34 KB» / «512 B» for the size of a written file. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+}
+
+/** File name of a path (either separator): «nome.soniae». */
 export function projectFileName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;

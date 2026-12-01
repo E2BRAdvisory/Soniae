@@ -13,6 +13,8 @@ export type { UIPrefs } from "../bindings/github.com/efremropelato/soniae/intern
 export type {
   CritiqueTestInput,
   CritiqueTestResult,
+  ExportInput,
+  ExportResult,
   RecentProject,
 } from "../bindings/github.com/efremropelato/soniae/internal/services";
 export {

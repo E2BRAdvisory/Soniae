@@ -59,6 +59,12 @@ export const SHORTCUTS = [
     action: MENU_ACTIONS.search,
   },
   {
+    id: "export",
+    group: "Generale",
+    description: "Esporta il manoscritto",
+    combo: { mod: true, shift: true, key: "e", label: "E" },
+  },
+  {
     id: "toggleFocus",
     group: "Vista",
     description: "Attiva o disattiva la modalità Focus",

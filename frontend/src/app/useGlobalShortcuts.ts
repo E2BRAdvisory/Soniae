@@ -1,5 +1,7 @@
 import { useEffect } from "react";
-import { findGlobalShortcut } from "../lib/shortcuts";
+import { findGlobalShortcut, matchesShortcut } from "../lib/shortcuts";
+import { useExportStore } from "../stores/exportStore";
+import { useProjectStore } from "../stores/projectStore";
 import { runLayoutAction } from "./appActions";
 
 /**
@@ -13,6 +15,12 @@ export function useGlobalShortcuts(): void {
     const onKey = (e: KeyboardEvent) => {
       // A key held down repeats keydown; an IME composition owns its keys.
       if (e.isComposing || e.keyCode === 229) return;
+      // «Esporta manoscritto» has no native menu entry: it is handled here only.
+      if (matchesShortcut(e, "export")) {
+        e.preventDefault();
+        if (!e.repeat && useProjectStore.getState().project) useExportStore.getState().openDialog();
+        return;
+      }
       const shortcut = findGlobalShortcut(e);
       if (!shortcut?.action) return;
       e.preventDefault();

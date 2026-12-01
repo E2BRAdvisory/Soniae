@@ -17,11 +17,17 @@ type fakeDialogs struct {
 	open, save string
 	err        error
 	gotName    string
+	gotExt     string
 }
 
 func (f *fakeDialogs) ChooseOpenPath() (string, error) { return f.open, f.err }
 func (f *fakeDialogs) ChooseSavePath(name string) (string, error) {
 	f.gotName = name
+	return f.save, f.err
+}
+
+func (f *fakeDialogs) ChooseExportPath(name, ext, _ string) (string, error) {
+	f.gotName, f.gotExt = name, ext
 	return f.save, f.err
 }
 
