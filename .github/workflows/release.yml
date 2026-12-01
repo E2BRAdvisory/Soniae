@@ -6,7 +6,13 @@ name: Release
 
 on:
   push:
-    tags: ['v*.*.*']
+    tags:
+      [
+        "[0-9]+.[0-9]+.[0-9]+",
+        "[0-9]+.[0-9]+.[0-9]+-*",
+        "v[0-9]+.[0-9]+.[0-9]+",
+        "v[0-9]+.[0-9]+.[0-9]+-*",
+      ]
   workflow_dispatch:
 
 permissions:
@@ -33,7 +39,7 @@ jobs:
         shell: bash
     env:
       # linuxdeploy (used by `wails3 generate appimage`) is itself an AppImage: no FUSE on runners.
-      APPIMAGE_EXTRACT_AND_RUN: '1'
+      APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
