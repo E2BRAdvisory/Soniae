@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<rect width="1024" height="1024" fill="#111C33"/>
+<g transform="translate(512 512) scale(0.8) translate(-512 -540)"><defs><mask id="a-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="#fff"/><circle cx="512" cy="728" r="25" fill="#000"/><rect x="505" y="728" width="14" height="170" fill="#000"/></mask></defs>
+<g stroke-linejoin="round" stroke-width="36"><path d="M290 190 Q392 196 486 262 V612 L290 540 Z" fill="#FAF9F6" stroke="#FAF9F6"/><path d="M734 190 Q632 196 538 262 V612 L734 540 Z" fill="#E09F3E" stroke="#E09F3E"/></g>
+<g fill="none" stroke-width="64" stroke-linejoin="round"><path d="M206 336 V690 Q206 772 288 772 H424" stroke="#F9E8D9"/><path d="M818 336 V690 Q818 772 736 772 H600" stroke="#E06D53"/></g>
+<g mask="url(#a-cut)" stroke-linejoin="round" stroke-width="16"><path d="M512 638 L424 698 L464 794 L512 888 Z" fill="#E09F3E" stroke="#E09F3E"/><path d="M512 638 L600 698 L560 794 L512 888 Z" fill="#F9E8D9" stroke="#F9E8D9"/></g></g>
+</svg>
