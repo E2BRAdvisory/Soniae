@@ -1,4 +1,8 @@
-# Soniae
+<p align="center">
+  <img src="assets/banner.jpeg" alt="Soniae — Your stories, carefully crafted in their voice" width="100%" />
+</p>
+
+<p align="center"><strong>Stories, thoughtfully crafted.</strong></p>
 
 Studio editoriale desktop **local-first** per scrivere opere narrative lunghe orchestrando più LLM, locali o cloud con chiavi proprie (BYOK), nei ruoli di **Writer**, **Reviewer** e **Summarizer**.
 
@@ -70,14 +74,18 @@ internal/export       export del manoscritto in Markdown, DOCX ed EPUB 3
 internal/engine       pipeline Writer, Reviewer e Summarizer: context packer, prompt, batching degli eventi, schemi JSON
 frontend/             React 19 + TypeScript + Vite + MUI
 frontend/src/bindings binding generati con "task gen" (non si modificano a mano)
+frontend/src/brand    simbolo, palette, payoff e font dell'identità visiva
 build/                configurazione e asset di packaging per macOS, Windows e Linux
 docs/adr/             decisioni architetturali
+docs/brand/           brand kit: sorgenti SVG, palette, regole d'uso, render.sh
+assets/               linee guida e banner originali del marchio
 Context/              specifica e diagrammi di riferimento (sola lettura)
 ```
 
 ## Documentazione
 
 - [Guida utente](docs/guida-utente.md)
+- [Identità visiva](docs/brand/README.md)
 - [Specifica](Context/Specifiche.md)
 - [Decisioni architetturali (ADR)](docs/adr/README.md)
 - [Contratto dei servizi per il frontend](docs/contratto-servizi.md)

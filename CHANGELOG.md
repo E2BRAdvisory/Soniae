@@ -4,6 +4,22 @@ Tutte le modifiche rilevanti di Soniae sono registrate qui. Il formato segue [Ke
 
 ## [Non rilasciato]
 
+## [1.1.0] - 2026-12-02
+
+### Aggiunto
+
+- **Identità visiva** ([ADR 0020](docs/adr/0020-identita-visiva.md), brand kit in `docs/brand`). Payoff: «Stories, thoughtfully crafted.»
+- Nuova icona dell'app per macOS, Windows e Linux (libro aperto, pennino e staffa Writer ↔ Reviewer su navy), con icona del documento e sfondo dell'installer DMG rinnovati; il pacchetto Linux installa l'icona a 128, 256 e 512 px e in SVG.
+- Favicon e icone web, con la variante per il tema scuro.
+- Il simbolo compare nella schermata iniziale, insieme ai due payoff, nella barra in alto e nella Model Matrix. Il pannello «Informazioni su Soniae» mostra l'icona e il payoff; i payoff sono letti in inglese dagli screen reader.
+
+### Modificato
+
+- Tema dell'interfaccia sulla palette del marchio: tema chiaro su bianco pergamena con testo e pulsanti navy, tema scuro su navy con accenti ambra e corallo. Tutti i colori di testo raggiungono il contrasto WCAG AA (4,5:1), verificato da un test.
+- Tipografia inclusa nell'app, uguale su tutti i sistemi e senza rete: Inter per l'interfaccia, Source Serif 4 per il testo dell'editor e i titoli.
+- Evidenziazione delle citazioni del Revisore e dei risultati della ricerca in ambra; il bordo dei blocchi modificati nel diff è ambra.
+- Pulsanti e schede senza maiuscolo forzato.
+
 ## [1.0.0] - 2026-12-01
 
 ### Aggiunto

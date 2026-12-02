@@ -25,5 +25,6 @@ Ogni ADR ha: tabella con stato, data, requisiti interessati e deviazione dalla s
 | [0017](0017-layout-main-studio-wireframe.md) | Layout del Main Studio secondo il wireframe | Proposta |
 | [0018](0018-driver-anthropic-gemini-cache-consumo.md) | Driver Anthropic e Gemini, caching e consumo | Proposta |
 | [0019](0019-focus-scorciatoie-preferenze-ui.md) | Focus, scorciatoie e preferenze dell'interfaccia | Proposta |
+| [0020](0020-identita-visiva.md) | Identità visiva | Proposta |
 
 Documenti collegati: [baseline delle prestazioni](../baseline-prestazioni.md), [verifica dell'MVP](../verifica-mvp.md).
