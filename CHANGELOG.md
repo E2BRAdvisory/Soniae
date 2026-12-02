@@ -4,6 +4,12 @@ Tutte le modifiche rilevanti di Soniae sono registrate qui. Il formato segue [Ke
 
 ## [Non rilasciato]
 
+## [1.1.1] - 2026-12-02
+
+### Corretto
+
+- Workflow di rilascio: la release in bozza viene creata anche se una piattaforma non è stata compilata, per esempio perché GitHub non ha assegnato un runner macOS arm64 per mancanza di capacità. La bozza contiene i pacchetti riusciti e le sue note elencano le piattaforme mancanti; con «Re-run failed jobs» la piattaforma mancante si aggiunge alla stessa bozza e le note si aggiornano. Due esecuzioni sullo stesso tag non si sovrappongono più.
+
 ## [1.1.0] - 2026-12-02
 
 ### Aggiunto

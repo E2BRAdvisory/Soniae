@@ -25,7 +25,7 @@ task ci        # tutti i controlli: binding aggiornati, vet, lint, typecheck, te
 task package   # pacchetto distribuibile (su macOS: bin/soniae.app)
 ```
 
-La CI (`.github/workflows/ci.yml`) esegue `task ci` su macOS e Ubuntu a ogni push su `main` e a ogni pull request. Il workflow `release.yml` costruisce i pacchetti per macOS arm64, Windows x64 e Linux; con un tag `vX.Y.Z` crea una release GitHub in bozza, e il tag deve coincidere con la versione in `build/config.yml`. Su Linux servono `libgtk-4-dev` e `libwebkitgtk-6.0-dev` (GTK 4 e WebKitGTK 6.0).
+La CI (`.github/workflows/ci.yml`) esegue `task ci` su macOS e Ubuntu a ogni push su `main` e a ogni pull request. Il workflow `release.yml` costruisce i pacchetti per macOS arm64, Windows x64 e Linux; con un tag `vX.Y.Z` crea una release GitHub in bozza, e il tag (con o senza `v`) deve coincidere con la versione in `build/config.yml`. Se una piattaforma non viene compilata (per esempio perché GitHub non assegna un runner macOS arm64), la bozza si crea lo stesso con i pacchetti riusciti e le note elencano quelli mancanti: «Re-run failed jobs» li aggiunge alla stessa bozza. Su Linux servono `libgtk-4-dev` e `libwebkitgtk-6.0-dev` (GTK 4 e WebKitGTK 6.0).
 
 `task --list` elenca tutti i comandi.
 
