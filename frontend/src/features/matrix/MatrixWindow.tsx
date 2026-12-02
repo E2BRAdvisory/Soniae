@@ -7,6 +7,7 @@ import { CritiquePanel } from "./CritiquePanel";
 import { ProviderPanel } from "./ProviderPanel";
 import { RolesPanel } from "./RolesPanel";
 import { UsagePanel } from "./UsagePanel";
+import { SoniaeMark } from "../../brand/SoniaeMark";
 
 /**
  * Subscribes the Model Matrix window to soniae:config:changed (providers and
@@ -50,9 +51,12 @@ export function MatrixWindow() {
     <Box component="main" aria-label="Model Matrix" sx={{ minHeight: "100vh", py: 3 }}>
       <Container maxWidth="xl">
         <Stack spacing={3}>
-          <Typography variant="h5" component="h1">
-            Model Matrix
-          </Typography>
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+            <SoniaeMark size={32} />
+            <Typography variant="h5" component="h1">
+              Model Matrix
+            </Typography>
+          </Stack>
           {warnings.map((w, i) => (
             <Alert key={i} severity="warning" role="alert" onClose={dismiss}>
               {w}

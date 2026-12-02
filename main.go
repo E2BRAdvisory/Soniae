@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"log"
+	"runtime"
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -21,6 +22,24 @@ import (
 //
 //go:embed all:frontend/dist
 var assets embed.FS
+
+// appIcon is the application icon (docs/brand/render.sh renders it from
+// docs/brand/soniae-appicon.svg), for the About panel and the window icon on
+// Windows and Linux. See runtimeIcon for macOS.
+//
+//go:embed build/appicon.png
+var appIcon []byte
+
+// runtimeIcon is the icon passed to Wails. On macOS it is nil: Wails would
+// set it as the Dock icon at runtime, replacing the Icon Composer icon of
+// Assets.car (which follows the light, dark and tinted appearances) with a
+// static PNG; the About panel takes the bundle icon anyway.
+func runtimeIcon() []byte {
+	if runtime.GOOS == "darwin" {
+		return nil
+	}
+	return appIcon
+}
 
 // appID identifies the application for the single-instance lock and the
 // bundle identifier (see build/config.yml).
@@ -57,8 +76,10 @@ func main() {
 	shell := services.NewShell(project, emitter)
 
 	app := application.New(application.Options{
-		Name:        "Soniae",
-		Description: "Studio editoriale local-first per opere narrative con LLM",
+		Name: "Soniae",
+		// Shown in the About panel under the name: the payoff of the brand, then what the app is.
+		Description: "Stories, thoughtfully crafted.\nStudio editoriale local-first per opere narrative con LLM",
+		Icon:        runtimeIcon(),
 		Services: []application.Service{
 			application.NewService(services.NewPingService()),
 			application.NewService(project),

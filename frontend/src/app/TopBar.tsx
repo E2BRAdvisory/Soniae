@@ -29,6 +29,7 @@ import { useSearchStore } from "../stores/searchStore";
 import { useUiStore, type StudioView } from "../stores/uiStore";
 import { FOCUS_TOGGLE_ID, toggleFocusMode } from "./focusMode";
 import { VIEW_TABS } from "./views";
+import { SoniaeMark } from "../brand/SoniaeMark";
 import { switchView } from "./viewActions";
 
 /** Top bar: project file, panel toggles, focus mode and the Model Matrix window. */
@@ -91,6 +92,7 @@ export function TopBar() {
             </IconButton>
           </span>
         </Tooltip>
+        <SoniaeMark size={22} />
         <Stack direction="row" spacing={1} sx={{ flex: 1, minWidth: 0, alignItems: "baseline" }}>
           <Typography
             variant="subtitle1"

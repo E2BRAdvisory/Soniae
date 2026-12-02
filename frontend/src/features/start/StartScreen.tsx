@@ -11,6 +11,9 @@ import {
   Typography,
 } from "@mui/material";
 import { useProjectStore } from "../../stores/projectStore";
+import { BrandBands } from "../../brand/BrandBands";
+import { BRAND, BRAND_INK, PAYOFF, PAYOFF_EXTENDED } from "../../brand/brand";
+import { SoniaeMark } from "../../brand/SoniaeMark";
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -29,14 +32,60 @@ export function StartScreen() {
   const removeRecent = useProjectStore((s) => s.removeRecent);
 
   return (
-    <Box component="main" sx={{ minHeight: "100vh", display: "grid", placeItems: "center", p: 4 }}>
-      <Paper variant="outlined" sx={{ p: 4, width: "100%", maxWidth: 640 }}>
+    <Box
+      component="main"
+      sx={{
+        position: "relative",
+        overflow: "hidden",
+        minHeight: "100vh",
+        display: "grid",
+        placeItems: "center",
+        p: 4,
+      }}
+    >
+      <BrandBands />
+      <Paper variant="outlined" sx={{ position: "relative", p: 4, width: "100%", maxWidth: 640 }}>
         <Stack spacing={3}>
+          <Stack direction="row" spacing={2.5} sx={{ alignItems: "center" }}>
+            <SoniaeMark size={72} />
+            <Box sx={{ minWidth: 0 }}>
+              <Typography
+                variant="h4"
+                component="h1"
+                sx={{
+                  fontFamily: "inherit",
+                  fontWeight: 650,
+                  letterSpacing: "-0.01em",
+                  lineHeight: 1.1,
+                }}
+              >
+                Soniae
+              </Typography>
+              <Typography
+                lang="en"
+                // Amber, as in the banner: the darker ink on light, the brand amber on navy.
+                sx={(t) => ({
+                  color: BRAND_INK.amber,
+                  fontWeight: 500,
+                  ...t.applyStyles("dark", { color: BRAND.amber }),
+                })}
+              >
+                {PAYOFF}
+              </Typography>
+            </Box>
+          </Stack>
           <Box>
-            <Typography variant="h4" component="h1">
-              Soniae
+            <Typography
+              lang="en"
+              sx={{
+                fontFamily: (t) => t.typography.h1.fontFamily,
+                fontStyle: "italic",
+                fontSize: "1.15rem",
+              }}
+            >
+              {PAYOFF_EXTENDED}
             </Typography>
-            <Typography color="text.secondary">
+            <Typography variant="body2" color="text.secondary">
               Studio editoriale local-first per opere narrative.
             </Typography>
           </Box>
