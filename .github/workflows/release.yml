@@ -18,6 +18,12 @@ on:
 permissions:
   contents: read
 
+# One release run per ref at a time: a re-run of a failed platform must not
+# race with a still running release job on the same draft.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 defaults:
   run:
     # Every script below is bash (Windows runners default to pwsh otherwise).
@@ -138,7 +144,9 @@ jobs:
   release:
     name: draft GitHub Release
     needs: package
-    if: startsWith(github.ref, 'refs/tags/')
+    # Also when a platform failed or never got a runner: the draft gets the
+    # packages that were built (see "Check which platforms were packaged").
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -149,9 +157,43 @@ jobs:
           pattern: soniae-*
           merge-multiple: true
 
+      - name: Check which platforms were packaged
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ls -la dist
+          present=() missing=()
+          check() { # $1 platform label, $2 file glob
+            if compgen -G "dist/$2" > /dev/null; then present+=("$1"); else missing+=("$1"); fi
+          }
+          check "macOS (Apple Silicon)" "*-macos-arm64.zip"
+          check "Windows x64" "*-windows-x64-installer.exe"
+          check "Linux (AppImage)" "*.AppImage"
+          check "Linux (.deb)" "*.deb"
+          if [ ${#present[@]} -eq 0 ]; then
+            echo "::error::No platform was packaged: no release is created."
+            exit 1
+          fi
+          join() { local IFS=,; echo "$*" | sed 's/,/, /g'; }
+          {
+            echo "Soniae ${GITHUB_REF_NAME}."
+            echo
+            echo "Packages: $(join "${present[@]}")."
+            if [ ${#missing[@]} -gt 0 ]; then
+              echo
+              echo "**Incomplete release.** Missing: $(join "${missing[@]}")."
+              echo "Re-run the failed jobs of the workflow run to add them before publishing."
+            fi
+          } > release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::warning::Draft release without: $(join "${missing[@]}")"
+          fi
+
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           draft: true
           generate_release_notes: false
+          body_path: release-notes.md
           fail_on_unmatched_files: true
           files: dist/*
