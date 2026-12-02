@@ -1,48 +1,64 @@
-import { createTheme } from "@mui/material/styles";
+import { alpha, createTheme } from "@mui/material/styles";
+import { BRAND, BRAND_INK, FONT_SANS, FONT_SERIF } from "../brand/brand";
+import { FONT_FACES } from "../brand/fonts";
 
 /** Key under which MUI keeps the chosen mode; index.html reads it to paint the right background early. */
 export const MODE_STORAGE_KEY = "soniae-mode";
 
 /**
- * Light and dark theme. The mode follows the «Preferenze» choice (app/ThemeSync), «system» the OS.
- * Colors are picked for WCAG AA (4.5:1) for text on both backgrounds and for the diff marks
- * (green/red 28% over the paper, see features/diff/DiffView). Keep the backgrounds in sync
- * with index.html (light #faf8f4, dark #121212).
+ * Light and dark theme from the Soniae palette (src/brand, ADR 0020). The mode follows the
+ * «Preferenze» choice (app/ThemeSync), «system» the OS. Every text color reaches WCAG AA
+ * (4.5:1) on both backgrounds of its scheme (app/theme.test.ts): on the light backgrounds
+ * amber and coral are too pale for text, so the darker BRAND_INK shades take their place.
+ * Keep the backgrounds in sync with index.html and services.WindowBackground
+ * (light #FAF9F6, dark #111C33). The palettes of the two schemes are exported for the test.
  */
+export const SCHEME_PALETTES = {
+  light: {
+    primary: { main: BRAND.navy, contrastText: BRAND.parchment },
+    secondary: { main: BRAND_INK.amber, contrastText: "#FFFFFF" },
+    error: { main: BRAND_INK.coral },
+    warning: { main: BRAND_INK.amber },
+    success: { main: "#2E6B3C" },
+    info: { main: "#2D5B8C" },
+    background: { default: BRAND.parchment, paper: "#FFFFFF" },
+    text: { primary: BRAND.navy, secondary: "#4A5368", disabled: "#7D8496" },
+    divider: alpha(BRAND.navy, 0.14),
+    action: { selected: alpha(BRAND.amber, 0.18), hover: alpha(BRAND.navy, 0.05) },
+  },
+  dark: {
+    primary: { main: BRAND.amber, contrastText: BRAND.navy },
+    secondary: { main: BRAND.coral, contrastText: BRAND.navy },
+    error: { main: "#F08C73" },
+    warning: { main: "#E9B160" },
+    success: { main: "#8FD19E" },
+    info: { main: "#9EC3E6" },
+    background: { default: BRAND.navy, paper: "#1A2742" },
+    text: { primary: BRAND.parchment, secondary: "#C7CDDA", disabled: "#8790A6" },
+    divider: alpha(BRAND.parchment, 0.14),
+    action: { selected: alpha(BRAND.amber, 0.2), hover: alpha(BRAND.parchment, 0.06) },
+  },
+} as const;
+
 export const theme = createTheme({
   colorSchemes: {
-    light: {
-      palette: {
-        primary: { main: "#1f5fbf" },
-        error: { main: "#c62828" },
-        warning: { main: "#9a4f00" },
-        success: { main: "#1b6e2f" },
-        info: { main: "#0b5f9e" },
-        background: { default: "#faf8f4", paper: "#ffffff" },
-        text: { primary: "#1c1b19", secondary: "#57534c", disabled: "#8a867e" },
-        divider: "rgba(28, 27, 25, 0.16)",
-      },
-    },
-    dark: {
-      palette: {
-        primary: { main: "#8ab4f8" },
-        error: { main: "#f28b82" },
-        warning: { main: "#f0b252" },
-        success: { main: "#7fd18b" },
-        info: { main: "#7fc3f0" },
-        background: { default: "#121212", paper: "#1e1e1e" },
-        text: { primary: "#ece9e2", secondary: "#b4b0a7", disabled: "#7c786f" },
-        divider: "rgba(236, 233, 226, 0.16)",
-      },
-    },
+    light: { palette: SCHEME_PALETTES.light },
+    dark: { palette: SCHEME_PALETTES.dark },
   },
+  shape: { borderRadius: 8 },
   typography: {
-    fontFamily:
-      '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+    fontFamily: FONT_SANS,
+    // Editorial headings in the serif of the prose; the UI stays in the sans.
+    h1: { fontFamily: FONT_SERIF, fontWeight: 600 },
+    h2: { fontFamily: FONT_SERIF, fontWeight: 600 },
+    h3: { fontFamily: FONT_SERIF, fontWeight: 600 },
+    h4: { fontFamily: FONT_SERIF, fontWeight: 600 },
+    button: { textTransform: "none", fontWeight: 600 },
   },
   components: {
     MuiCssBaseline: {
       styleOverrides: {
+        "@font-face": FONT_FACES,
         // prefers-reduced-motion: no transitions, no smooth scrolling, no ripple. Spinners keep
         // turning: they tell that something is running.
         "@media (prefers-reduced-motion: reduce)": {
@@ -55,5 +71,7 @@ export const theme = createTheme({
         },
       },
     },
+    MuiButton: { defaultProps: { disableElevation: true } },
+    MuiTab: { styleOverrides: { root: { textTransform: "none" } } },
   },
 });

@@ -1,4 +1,5 @@
-import type { Theme } from "@mui/material/styles";
+import { alpha, type Theme } from "@mui/material/styles";
+import { BRAND, FONT_SERIF } from "../../brand/brand";
 
 export interface EditorLook {
   /** Text size in px (preferences, 14-24). */
@@ -39,16 +40,15 @@ export const editorSx = (theme: Theme, look: EditorLook = DEFAULT_LOOK) => ({
     "--crepe-color-hover": theme.palette.action.hover,
     "--crepe-color-selected": theme.palette.action.selected,
     "--crepe-color-inline-area": theme.palette.action.selected,
-    "--crepe-font-default": 'Georgia, Cambria, "Times New Roman", Times, serif',
-    "--crepe-font-title": 'Georgia, Cambria, "Times New Roman", Times, serif',
+    "--crepe-font-default": FONT_SERIF,
+    "--crepe-font-title": FONT_SERIF,
     "--crepe-base-font-size": `${look.fontSize}px`,
     height: "100%",
     background: "transparent",
   },
   // Quotes of the Reviewer (quoteHighlight.ts).
   "& .soniae-quote-highlight": {
-    backgroundColor:
-      theme.palette.mode === "dark" ? "rgba(255, 214, 10, 0.38)" : "rgba(255, 224, 0, 0.55)",
+    backgroundColor: alpha(BRAND.amber, theme.palette.mode === "dark" ? 0.38 : 0.42),
     borderRadius: 2,
     color: "inherit",
   },

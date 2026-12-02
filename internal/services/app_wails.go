@@ -18,13 +18,13 @@ const (
 )
 
 // WindowBackground returns the window background for the system theme: the
-// cream of the light theme or the dark MUI surface. It avoids a light flash
+// parchment of the light theme or the navy of the dark one (frontend/src/app/theme.ts). It avoids a light flash
 // at startup in dark mode; the page paints its own background right after.
 func WindowBackground(dark bool) application.RGBA {
 	if dark {
-		return application.NewRGB(18, 18, 18)
+		return application.NewRGB(17, 28, 51) // #111C33
 	}
-	return application.NewRGB(250, 248, 244)
+	return application.NewRGB(250, 249, 246) // #FAF9F6
 }
 
 // ResolveDark reports whether the window should start dark: the theme chosen

@@ -4,22 +4,25 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Soniae</title>
-    <!-- No favicon asset: an empty data URL stops the browser asking for /favicon.ico (404). -->
-    <link rel="icon" href="data:," />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#FAF9F6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111C33" media="(prefers-color-scheme: dark)" />
     <style>
       /* Avoid a flash of the wrong theme before the app mounts. Keep in sync
-         with src/app/theme.ts (light #faf8f4, dark #121212). The script below copies the mode
+         with src/app/theme.ts and services.WindowBackground (light #FAF9F6, dark #111C33). The script below copies the mode
          MUI cached on the last run (light, dark or system) to data-mode. */
       html {
-        background-color: #faf8f4;
+        background-color: #faf9f6;
       }
       @media (prefers-color-scheme: dark) {
         html:not([data-mode="light"]) {
-          background-color: #121212;
+          background-color: #111c33;
         }
       }
       html[data-mode="dark"] {
-        background-color: #121212;
+        background-color: #111c33;
       }
     </style>
     <script>

@@ -194,7 +194,7 @@ func TestMenuSpec(t *testing.T) {
 
 func TestWindowBackground(t *testing.T) {
 	l, d := WindowBackground(false), WindowBackground(true)
-	if l == d || d.Red != 18 || l.Red != 250 {
+	if l == d || d.Red != 17 || d.Blue != 51 || l.Red != 250 || l.Blue != 246 {
 		t.Errorf("light = %+v, dark = %+v", l, d)
 	}
 }

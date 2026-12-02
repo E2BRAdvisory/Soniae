@@ -19,7 +19,8 @@ export type DiffMode = "side" | "inline";
 
 const ADDED_BG = "rgba(46, 160, 67, 0.28)";
 const REMOVED_BG = "rgba(248, 81, 73, 0.28)";
-const CHANGED_BORDER = "rgba(210, 153, 34, 0.9)";
+// Added and removed keep the usual green and red; the changed mark is the brand amber.
+const CHANGED_BORDER = "rgba(224, 159, 62, 0.9)";
 
 const hidden = {
   position: "absolute",

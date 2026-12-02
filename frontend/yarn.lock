@@ -932,6 +932,20 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@fontsource-variable/inter@npm:^5.3.0":
+  version: 5.3.0
+  resolution: "@fontsource-variable/inter@npm:5.3.0"
+  checksum: 10c0/46fbe41e8482a718f99634c8254346c6081d615415059be12e177224c903d688199125967825e75d4b8122668fd83f70880e11d4e02d08c20b503c65fe2a96d1
+  languageName: node
+  linkType: hard
+
+"@fontsource-variable/source-serif-4@npm:^5.3.0":
+  version: 5.3.1
+  resolution: "@fontsource-variable/source-serif-4@npm:5.3.1"
+  checksum: 10c0/6d282f715f1088246b0e0d12bcc39a782476832b9781daa968683e5333cea841065b21bd8a0dca81e0427829ac2b8f54b96a3755eea291b4d7ae046aa270f6e9
+  languageName: node
+  linkType: hard
+
 "@humanfs/core@npm:^0.19.2":
   version: 0.19.2
   resolution: "@humanfs/core@npm:0.19.2"
@@ -5054,6 +5068,8 @@ __metadata:
     "@emotion/react": "npm:^11.14.0"
     "@emotion/styled": "npm:^11.14.0"
     "@eslint/js": "npm:^10.0.1"
+    "@fontsource-variable/inter": "npm:^5.3.0"
+    "@fontsource-variable/source-serif-4": "npm:^5.3.0"
     "@milkdown/crepe": "npm:^7.20.0"
     "@milkdown/kit": "npm:^7.20.0"
     "@mui/material": "npm:^9.6.0"

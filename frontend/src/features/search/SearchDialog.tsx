@@ -16,6 +16,8 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import { BRAND } from "../../brand/brand";
 import { snippetParts } from "../../lib/search";
 import { useSearchStore } from "../../stores/searchStore";
 
@@ -31,8 +33,7 @@ function Snippet({ text }: { text: string }) {
             key={i}
             component="mark"
             sx={{
-              bgcolor: (t) =>
-                t.palette.mode === "dark" ? "rgba(255, 213, 0, 0.28)" : "rgba(255, 213, 0, 0.45)",
+              bgcolor: (t) => alpha(BRAND.amber, t.palette.mode === "dark" ? 0.3 : 0.38),
               color: "inherit",
               borderRadius: 0.5,
               px: 0.25,
