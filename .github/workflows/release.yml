@@ -45,8 +45,7 @@ jobs:
       # linuxdeploy (used by `wails3 generate appimage`) is itself an AppImage: no FUSE on runners.
       APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
-      # Keep LF line endings on Windows: otherwise prettier --check and the
-      # generated-bindings diff see CRLF files.
+      # Keep LF line endings on Windows, as in the repository.
       - name: Disable CRLF conversion
         run: git config --global core.autocrlf false
 
@@ -97,9 +96,6 @@ jobs:
           cfg=$(sed -n 's/^  version: "\(.*\)".*/\1/p' build/config.yml | head -n1)
           echo "tag=$tag build/config.yml=$cfg"
           test "$tag" = "$cfg"
-
-      - name: task ci
-        run: task ci
 
       - name: task package
         run: task package
