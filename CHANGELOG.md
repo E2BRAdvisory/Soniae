@@ -4,6 +4,12 @@ Tutte le modifiche rilevanti di Soniae sono registrate qui. Il formato segue [Ke
 
 ## [Non rilasciato]
 
+## [1.1.2] - 2026-12-02
+
+### Modificato
+
+- Workflow di rilascio: non esegue più `task ci` e costruisce direttamente i pacchetti; i controlli di `task ci` restano da eseguire in locale prima di ogni commit.
+
 ## [1.1.1] - 2026-12-02
 
 ### Corretto
